@@ -2,6 +2,9 @@
 import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import AppConfirm from '../../shared/AppConfirm.vue';
+import AppIcon from '../../shared/AppIcon.vue';
+import AppProgress from '../../shared/AppProgress.vue';
 import { useGameStore } from '../game/store';
 import { useModsStore } from './store';
 import type { InstalledMod } from './types';
@@ -28,9 +31,9 @@ function toggle(mod: InstalledMod) {
   if (path) void mods.setEnabled(path, mod, !mod.enabled);
 }
 
-function confirmRemove(mod: InstalledMod) {
-  const path = game.selectedPath;
-  if (path) void mods.remove(path, mod);
+function confirmRemove() {
+  const target = mods.confirmingRemove;
+  if (target && game.selectedPath === target.game) void mods.remove(target.game, target.mod);
 }
 
 /** Keep a long dependency list from stretching the card header. */
@@ -52,8 +55,12 @@ function openPage(url: string) {
 
     <section class="panel" :aria-busy="mods.busy">
       <div class="actions">
-        <button class="primary" :disabled="mods.busy || !game.selectedPath" @click="install">{{ t('mods.install') }}</button>
-        <button :disabled="mods.busy || !game.selectedPath" @click="refresh">{{ t('mods.refresh') }}</button>
+        <button class="primary" :disabled="mods.busy || !game.selectedPath" @click="install">
+          <AppIcon name="add" />{{ t('mods.install') }}
+        </button>
+        <button :disabled="mods.busy || !game.selectedPath" @click="refresh">
+          <AppIcon name="refresh" />{{ t('mods.refresh') }}
+        </button>
         <button :disabled="mods.busy || mods.checking || !game.selectedPath || !mods.mods.length"
           @click="mods.checkUpdates(game.selectedPath)">
           {{ t(mods.checking ? 'mods.checking' : 'mods.check') }}
@@ -67,6 +74,7 @@ function openPage(url: string) {
         {{ t('mods.summary', { enabled: mods.enabled.length, disabled: mods.disabled.length }) }}
       </p>
       <p v-if="mods.updateSummary" class="small" role="status">{{ t('mods.updateSummary', mods.updateSummary) }}</p>
+      <AppProgress v-if="mods.checking" :label="t('mods.checking')" />
       <div v-if="mods.updateError" class="notice error" role="alert">
         {{ errorText(mods.updateError.code) }}
         <details v-if="mods.updateError.detail"><summary>{{ t('diagnostics') }}</summary><pre>{{ mods.updateError.detail }}</pre></details>
@@ -77,14 +85,13 @@ function openPage(url: string) {
       {{ errorText(mods.error.code) }}
       <details v-if="mods.error.detail"><summary>{{ t('diagnostics') }}</summary><pre>{{ mods.error.detail }}</pre></details>
     </div>
-    <div v-if="mods.notice" class="notice success" role="status">{{ t(mods.notice) }}</div>
 
     <section v-if="mods.mods.length" aria-live="polite">
-      <article v-for="mod in onlyUpdates ? mods.updatable : mods.mods" :key="mod.path" class="panel mod-card" :class="{ 'mod-disabled': !mod.enabled }">
-        <div class="mod-head">
-          <h2 class="mod-name">{{ mod.name }}</h2>
+      <article v-for="mod in onlyUpdates ? mods.updatable : mods.mods" :key="mod.path" class="panel mod-card">
+        <div class="card-heading">
+          <h2 :class="{ muted: !mod.enabled }">{{ mod.name }}</h2>
           <span v-if="mod.version" class="badge">{{ mod.version }}</span>
-          <span v-if="mod.update?.status === 'available'" class="badge badge-update">
+          <span v-if="mod.update?.status === 'available'" class="badge badge-accent">
             {{ t(mod.update.recommended ? 'mods.recommended' : 'mods.newer', { version: mod.update.version }) }}
           </span>
           <span v-else-if="mod.update?.status === 'failed'" class="badge badge-warn">{{ t('mods.checkFailed') }}</span>
@@ -108,7 +115,7 @@ function openPage(url: string) {
         <p v-if="mod.description" class="small">{{ mod.description }}</p>
         <p class="game-path" dir="ltr">{{ mod.path }}</p>
 
-        <div class="mod-actions">
+        <div class="actions">
           <span v-if="mod.disabledByParent" class="muted small">{{ t('mods.parentDisabled') }}</span>
           <button v-else-if="!mod.manifestMissing" :disabled="mods.busy" @click="toggle(mod)">
             {{ t(mod.enabled ? 'mods.disable' : 'mods.enable') }}
@@ -117,23 +124,9 @@ function openPage(url: string) {
             @click="openPage(mod.update.url)">{{ t('mods.openUpdate') }}</button>
           <button v-else-if="mod.nexusId" :disabled="mods.busy"
             @click="openPage(`https://www.nexusmods.com/stardewvalley/mods/${mod.nexusId}`)">{{ t('mods.openNexus') }}</button>
-          <button
-            v-if="mods.confirmingRemove?.mod !== mod"
-            class="danger"
-            :disabled="mods.busy"
-            @click="mods.askRemove(game.selectedPath, mod)"
-          >
+          <button class="danger-outline" :disabled="mods.busy" @click="mods.askRemove(game.selectedPath, mod)">
             {{ t('mods.remove') }}
           </button>
-        </div>
-
-        <div v-if="mods.confirmingRemove?.mod === mod" class="confirm">
-          <p><strong>{{ t('mods.removeConfirm', { name: mod.name }) }}</strong></p>
-          <p class="warning small">{{ t('mods.removeWarning') }}</p>
-          <div class="actions">
-            <button class="danger" :disabled="mods.busy" @click="confirmRemove(mod)">{{ t('mods.removeConfirmAction') }}</button>
-            <button :disabled="mods.busy" @click="mods.cancelRemove()">{{ t('mods.cancel') }}</button>
-          </div>
         </div>
       </article>
     </section>
@@ -141,15 +134,9 @@ function openPage(url: string) {
       <h2>{{ t('mods.empty') }}</h2>
       <p class="muted">{{ t('mods.emptyHint') }}</p>
     </section>
+    <AppConfirm v-if="mods.confirmingRemove"
+      :title="t('mods.removeConfirm', { name: mods.confirmingRemove.mod.name })"
+      :description="t('mods.removeWarning')" :confirm-label="t('mods.removeConfirmAction')"
+      :cancel-label="t('mods.cancel')" @confirm="confirmRemove" @cancel="mods.cancelRemove()" />
   </section>
 </template>
-
-<style scoped>
-.mod-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
-.mod-name { margin: 0; overflow-wrap: anywhere; }
-.mod-disabled .mod-name { color: var(--text-muted); }
-.badge-off { background: var(--bg-subtle); color: var(--text-muted); }
-.badge-update { background: var(--accent-soft); color: var(--accent-text); font-weight: 650; }
-.badge-warn { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
-.mod-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
-</style>

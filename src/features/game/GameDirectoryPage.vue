@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import AppField from '../../shared/AppField.vue';
 import { useGameStore } from './store';
 import SmapiPanel from '../smapi/SmapiPanel.vue';
 
@@ -25,7 +26,7 @@ const errorText = (code: string) => t(te(`errors.${code}`) ? `errors.${code}` : 
       <form @submit.prevent="game.addDirectory(manualPath)">
         <label for="game-path">{{ t('manualLabel') }}</label>
         <div class="path-form">
-          <input id="game-path" v-model="manualPath" type="text" dir="ltr" autocomplete="off" spellcheck="false" :disabled="game.busy" aria-describedby="path-hint" />
+          <AppField id="game-path" v-model="manualPath" :disabled="game.busy" aria-describedby="path-hint" />
           <button :disabled="game.busy || !manualPath.trim()" type="submit">{{ t('validate') }}</button>
         </div>
         <p id="path-hint" class="muted small">{{ t('manualHint') }}</p>

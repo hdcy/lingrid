@@ -8,6 +8,8 @@
     "title": "游戏目录",
     "subtitle": "找到你的星露谷物语，开始准备 Mod 管理。",
     "language": "语言",
+    "clearSearch": "清空搜索",
+    "dismiss": "关闭提示",
     "step": "开始使用 · 第一步",
     "scan": "重新扫描",
     "scanning": "正在检查目录…",

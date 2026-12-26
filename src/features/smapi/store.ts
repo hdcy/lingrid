@@ -158,6 +158,8 @@ export const useSmapiStore = defineStore('smapi', () => {
     if (running.value || loading.value || loadedFor.value !== path) return;
     const ticket = selection;
     const clearMods = removeMods.value;
+    // Consume the confirmation once, even if the operation fails.
+    if (uninstalling) cancelUninstall();
     running.value = { path, action: uninstalling ? 'uninstall' : 'install' };
     error.value = null;
     notice.value = null;
@@ -172,7 +174,6 @@ export const useSmapiStore = defineStore('smapi', () => {
           uninstallReport.value = result;
           outcome.value = null;
           log.value = null;
-          cancelUninstall();
           notice.value = 'smapi.uninstalledNotice';
         }
       } else {

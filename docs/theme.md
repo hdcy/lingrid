@@ -25,6 +25,14 @@
 
 动画优先改变 `transform` 和 `opacity`。按实际时长播放，静止时不持续请求绘制。进度条用 `scaleX` 展示真实下载比例，避免回弹导致进度超出范围。
 
+## 复用基础控件
+
+- 卡片用 `.panel`，标题与状态标签用 `.card-heading` 和 `.badge`。原生按钮与 `.button-link` 由应用统一处理水波纹。纯图标按钮加 `.icon-button` 和可翻译的 `aria-label`。开关用 `<input type="checkbox" role="switch">` 并关联文字标签。
+- `src/shared/AppField.vue` 支持文本、搜索、密码三种输入。用 `v-model` 绑定字符串，`id`、`aria-describedby` 等属性会传给内部输入框。只有搜索框带清空按钮。
+- 用 `v-if` 在等待用户确认时挂载 `AppConfirm`，并处理 `confirm` 和 `cancel`。取消按钮默认获焦。操作对象和删除权限由调用方校验。
+- 操作期间挂载 `AppProgress`。进度已知时传入 0 到 100 的百分比，未知时省略 `value`。减少动态效果时，未知进度以静态条纹表示。
+- `AppSnackbar` 用于简短回执，鼠标悬停或键盘聚焦时暂停自动关闭。错误和需要核对的安装报告留在原页面。
+
 ## 新增主题色
 
 1. 在 `src/shared/theme.ts` 的 `themeAccents` 和 `index.html` 的首屏列表加入标识符。

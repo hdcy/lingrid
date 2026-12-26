@@ -7,7 +7,9 @@ import { useGameStore } from './features/game/store';
 import { useModsStore } from './features/mods/store';
 import { useNexusStore } from './features/nexus/store';
 import { preferenceError } from './shared/preferences';
+import { ripple } from './shared/ripple';
 import AppIcon from './shared/AppIcon.vue';
+import AppSnackbar from './shared/AppSnackbar.vue';
 
 const { t } = useI18n();
 const route = useRoute();
@@ -15,6 +17,15 @@ const game = useGameStore();
 const mods = useModsStore();
 const nexus = useNexusStore();
 const content = ref<HTMLElement | null>(null);
+const snackbar = ref<string | null>(null);
+function showNotice(key: string | null, previous: string | null) {
+  // Installation reports with folder names stay on the Nexus page.
+  if (key && key !== 'nexus.installedNotice') snackbar.value = key;
+  else if (previous === snackbar.value) snackbar.value = null;
+}
+watch(() => mods.notice, showNotice);
+watch(() => nexus.notice, showNotice);
+
 const pageTitle = computed(() => t(navigation.find(item => item.name === route.name)?.label ?? 'title'));
 const status = computed(() => game.busy ? 'scanning' : game.error || game.selectionNotice ? 'shell.attention' : game.selected ? 'shell.selected' : 'shell.noSelection');
 
@@ -33,7 +44,7 @@ watch(() => route.path, async () => {
 </script>
 
 <template>
-  <div class="desktop-shell">
+  <div class="desktop-shell" @pointerdown="ripple" @keydown="ripple">
     <a class="skip-link" href="#page-content">{{ t('shell.skip') }}</a>
     <aside class="sidebar">
       <div class="brand" title="Lingrid">
@@ -69,6 +80,7 @@ watch(() => route.path, async () => {
         <span class="statusbar-state" role="status"><span class="status-dot" :class="{ connected: !!game.selected && !game.error && !game.selectionNotice, busy: game.busy }"></span>{{ t(status) }}</span>
         <span class="statusbar-label">{{ t('shell.local') }}</span>
       </footer>
+      <AppSnackbar :message="snackbar && t(snackbar)" @dismiss="snackbar = null" />
     </div>
   </div>
 </template>

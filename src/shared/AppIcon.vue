@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ name: 'overview' | 'folder' | 'settings' | 'leaf' | 'mods' | 'search' | 'arrow' }>();
+defineProps<{ name: 'overview' | 'folder' | 'settings' | 'leaf' | 'mods' | 'search' | 'arrow' | 'close' | 'add' | 'refresh' }>();
 </script>
 
 <template>
@@ -22,6 +22,9 @@ defineProps<{ name: 'overview' | 'folder' | 'settings' | 'leaf' | 'mods' | 'sear
     <template v-else-if="name === 'leaf'">
       <path d="M20 4c-8-2-15 2-15 8a6 6 0 0 0 6 6c6 0 9-6 9-14Z" /><path d="M4 21 15 10" />
     </template>
+    <path v-else-if="name === 'close'" d="m6 6 12 12M6 18 18 6" />
+    <path v-else-if="name === 'add'" d="M5 12h14M12 5v14" />
+    <path v-else-if="name === 'refresh'" d="M20 11a8 8 0 1 0-1.9 6.3M20 5v6h-6" />
     <path v-else d="M5 12h14m-5-5 5 5-5 5" />
   </svg>
 </template>

@@ -8,6 +8,8 @@
     "title": "Game directory",
     "subtitle": "Find your Stardew Valley installation to prepare for mod management.",
     "language": "Language",
+    "clearSearch": "Clear search",
+    "dismiss": "Dismiss message",
     "step": "Getting started · Step 1",
     "scan": "Scan again",
     "scanning": "Checking directories…",

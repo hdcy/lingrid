@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import AppField from '../../shared/AppField.vue';
 import { useGameStore } from '../game/store';
 import { useNexusStore } from './store';
 import type { NexusModSummary } from './types';
@@ -54,16 +55,13 @@ function installFromNxm() {
     </header>
 
     <section class="panel" :aria-busy="nexus.busy">
-      <form class="search-form" @submit.prevent="search">
+      <form class="search-form" role="search" @submit.prevent="search">
         <label for="nexus-query">{{ t('nexus.searchLabel') }}</label>
         <div class="path-form">
-          <input
+          <AppField
             id="nexus-query"
             v-model="query"
             type="search"
-            dir="ltr"
-            autocomplete="off"
-            spellcheck="false"
             :disabled="nexus.busy"
             :placeholder="t('nexus.searchPlaceholder')"
           />
@@ -78,12 +76,8 @@ function installFromNxm() {
       <p class="muted small">{{ t('nexus.nxmHint') }}</p>
       <form class="search-form" @submit.prevent="installFromNxm">
         <div class="path-form">
-          <input
+          <AppField
             v-model="nxmUrl"
-            type="text"
-            dir="ltr"
-            autocomplete="off"
-            spellcheck="false"
             :disabled="nexus.busy"
             :placeholder="t('nexus.nxmPlaceholder')"
             :aria-label="t('nexus.nxmTitle')"
@@ -105,12 +99,11 @@ function installFromNxm() {
       <strong>{{ t('nexus.installedNotice') }}</strong>
       <p v-if="nexus.installed.length" class="small" dir="ltr">{{ nexus.installed.join(', ') }}</p>
     </div>
-    <div v-else-if="nexus.notice" class="notice success" role="status">{{ t(nexus.notice) }}</div>
 
     <section v-if="nexus.results.length" aria-live="polite">
       <article v-for="mod in nexus.results" :key="mod.modId" class="panel nexus-result">
-        <div class="nexus-head">
-          <h2 class="nexus-name">{{ mod.name }}</h2>
+        <div class="card-heading">
+          <h2>{{ mod.name }}</h2>
           <span v-if="mod.version" class="badge">{{ mod.version }}</span>
         </div>
         <p class="muted small">
@@ -119,7 +112,7 @@ function installFromNxm() {
           <span> · {{ t('nexus.id', { id: mod.modId }) }}</span>
         </p>
         <p v-if="mod.summary" class="small">{{ mod.summary }}</p>
-        <div class="nexus-actions">
+        <div class="actions">
           <button :disabled="nexus.busy" @click="open(mod)">{{ t('nexus.open') }}</button>
         </div>
       </article>
@@ -133,7 +126,4 @@ function installFromNxm() {
 
 <style scoped>
 .search-form { margin-top: 0; }
-.nexus-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
-.nexus-name { margin: 0; overflow-wrap: anywhere; }
-.nexus-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
 </style>

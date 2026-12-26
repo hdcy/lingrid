@@ -49,6 +49,29 @@ test('installing refreshes the local status and reports the outcome', async () =
   assert.equal(store.busy, false);
 });
 
+test('a failed uninstall requires a fresh confirmation and defaults to keeping mods', async () => {
+  const requests = [];
+  smapiApi.status = async () => status(true);
+  smapiApi.uninstall = async (_path, removeMods) => {
+    requests.push(removeMods);
+    throw new Error('failed');
+  };
+  const store = useSmapiStore();
+  await store.refresh('/game');
+  store.askUninstall();
+  store.removeMods = true;
+  const pending = store.uninstall('/game');
+  assert.equal(store.confirmingUninstall, false);
+  assert.equal(store.removeMods, false);
+  await pending;
+  assert.ok(store.error);
+  await store.uninstall('/game');
+  assert.deepEqual(requests, [true]);
+  store.askUninstall();
+  await store.uninstall('/game');
+  assert.deepEqual(requests, [true, false]);
+});
+
 test('uninstalling clears the installed state', async () => {
   let installed = true;
   smapiApi.status = async () => status(installed, installed ? '4.5.2' : null);
