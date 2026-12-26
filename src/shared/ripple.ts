@@ -1,7 +1,7 @@
 /** Delegated presses keep list rows free of per-button listeners or timers. */
 export function ripple(event: PointerEvent | KeyboardEvent) {
   if (document.documentElement.hasAttribute('data-reduced-motion') || !(event.target instanceof Element)) return;
-  const button = event.target.closest<HTMLElement>('button:enabled, .button-link');
+  const button = event.target.closest<HTMLElement>('button:enabled, .button-link, .nav-item');
   if (!button) return;
   const keyboard = event instanceof KeyboardEvent;
   if (keyboard) {
