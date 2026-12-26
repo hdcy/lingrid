@@ -1,16 +1,25 @@
 # Lingrid
 
-星露谷物语 Mod 管理器，使用 Tauri 2、Vue 3、TypeScript 和 Rust。
+Lingrid 是面向 Windows 和 Linux 的《星露谷物语》Mod 管理器，使用 Tauri 2、Vue 3、TypeScript 和 Rust 构建。支持简体中文、英语和日语，可切换亮色、暗色或跟随系统，并提供四组主题色。
 
-当前已实现：
+## 快速上手
 
-- **游戏目录**：Windows/Linux 自动发现、手动选择与目录校验。
-- **SMAPI**：检测、安装、更新与卸载（从 GitHub 官方发行包下载、校验 SHA-256、失败回滚，显示分步进度与操作日志，卸载时可一并清空 Mods；并可在界面内查看游戏运行日志）。
-- **Mod 管理**：扫描已安装 Mod、启用停用（SMAPI 的点前缀约定）、删除、从 zip 安装。
-- **Nexus 集成**：匿名搜索 Nexus Mods（按名称，或直接输入社区分享的 Mod ID）；注册 `nxm://` 协议，网页上点「Mod Manager Download」即可唤起应用下载安装（需要自己的 Nexus API key，免费账号可用），也支持手动粘贴链接。
-- **界面**：简体中文、英语、日语，亮色/暗色/跟随系统与四组主题色。
+1. 在「游戏目录」中选择自动发现的游戏，或手动选择游戏根目录。装有多份游戏时，先确认当前路径。
+2. 在同一页的 SMAPI 面板检查安装状态，按需安装、更新或卸载。面板会显示操作进度，也可以查看 SMAPI 游戏日志。
+3. 在「Mod 管理」中点击「从文件安装」选择 ZIP，或在「浏览 Nexus」中按名称或 Mod ID 搜索。搜索无需登录，通过 Nexus 下载需要在「设置」中填写自己的 API Key。
+4. 检查 Mod 卡片上的前置提示，按需启用或停用。切换游戏目录会取消尚未确认的删除操作，并只显示当前目录的扫描结果。
 
-尚未实现：游戏启动、Mod 更新检测、`.7z`/`.rar` 包。
+## 管理与恢复
+
+- **分组与同名副本**　Lingrid 按清单所在目录分别列出 Mod。停用时会给目录名加上前导点。启停和删除前会核对路径和 `UniqueID`，区分 `Alpha` 与 `.Alpha`。父目录已停用时无法单独启用子项，无可读清单的目录不提供启停操作。
+- **前置依赖**　检查 `Dependencies` 中的必需项和 `ContentPackFor` 指定的框架，区分「缺少前置」与「前置已停用」。停用的备份不影响已启用副本的判断，多个已启用副本使用同一个 ID 时会提示冲突。
+- **多 Mod 安装**　一个 ZIP 可以包含多个 Mod。安装前会检查整批目录名和 ID，遇到冲突会停止。移动失败时会尝试撤销本批已完成的操作，未能撤销的目录会列在技术详情中。
+- **Nexus 链接**　免费账号可在 Nexus 的文件页点击「Mod Manager Download」唤起应用，也可以在「从链接安装」中粘贴 `nxm://` 链接。启动、搜索或安装期间收到的系统链接会在内存中排队去重。已关联游戏目录的链接只在该目录下处理，退出应用会清空队列。
+- **SMAPI 安装与回滚**　从 GitHub 官方发行版下载安装包并校验 SHA-256，缓存校验不通过时重新下载。升级会保留 `config.user.json`。若读取配置失败或无法确认同名捆绑 Mod 的归属，安装会中止。若回滚不完整，请保留游戏目录下的 `.lingrid-install-*` 备份，按技术详情中的路径恢复原件。
+
+修改 Mod 前请先关闭游戏。**删除 Mod 会直接删除整个目录及其中的个人设置，不经过回收站。** 卸载 SMAPI 默认保留用户 Mod。勾选「同时删除 Mods 目录中的所有 Mod」会清空 `Mods`。
+
+目前只支持 ZIP，不支持 `.7z` 和 `.rar`。尚未实现游戏启动、Mod 更新检测或前置依赖最低版本校验。
 
 ## 开发
 
@@ -31,6 +40,12 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 
 产物在 `src-tauri/target/release/bundle/appimage/`。Arch 等使用新版 binutils 的发行版需要 `NO_STRIP=1`：Tauri 调用的 linuxdeploy 自带旧版 `strip`，不认识 `.relr.dyn` 段，会在打包阶段中止（应用本身已经编译成功）。
 
+若系统无法通过 FUSE 挂载 AppImage，可在产物目录中使用自带的解压运行模式。文件名按实际版本替换。
+
+```sh
+./lingrid_0.1.0_amd64.AppImage --appimage-extract-and-run
+```
+
 ### 已知问题：NVIDIA 下窗口灰屏
 
 WebKitGTK 的 DMA-BUF 渲染器在 NVIDIA 驱动上经常分配缓冲区失败，页面已经加载但窗口只剩一块灰色。应用检测到 `/proc/driver/nvidia/version` 时会自动设置 `WEBKIT_DISABLE_DMABUF_RENDERER=1`；如果你自己设置过这个变量，应用不会覆盖。仍然异常时可以再叠加：
@@ -50,12 +65,16 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D w
 cargo build --manifest-path src-tauri/Cargo.toml --locked
 ```
 
+## 验证范围
+
+- [Windows 和 Ubuntu 自动检查](https://github.com/hdcy/lingrid/actions/runs/51888679542)已在提交 `8a0a07f` 上通过，覆盖前端构建和测试、Rust 测试、格式检查、Clippy 与编译。
+- Linux x86-64 AppImage 已在隔离桌面中通过解压模式启动。使用临时游戏目录验证了分组内同名副本删除、启停、前置提示、多 Mod ZIP 安装，以及冷启动和运行中接收 `nxm://` 链接。
+- Linux 本机游戏发现、真实 SMAPI 发行包在游戏副本上的安装与卸载、Nexus 匿名搜索均有实测记录。Windows 真机游戏目录与 SMAPI 安装、浏览器唤起应用及真实 Nexus 账号下载全流程仍待验证。尚未支持 macOS。
+
 ## 文档
 
 - [产品需求](docs/需求文档.md)
 - [目录识别：架构、覆盖范围、接口、扩展方式和验证记录](docs/game-discovery.md)
 - [SMAPI 安装：流程、进度上报、与官方安装器的差异、限制和验证记录](docs/smapi.md)
-- [Mod 管理与 Nexus 集成：扫描规则、安装流程、下载授权和验证记录](docs/mods.md)
+- [Mod 扫描、前置依赖、ZIP 安装与 Nexus 下载](docs/mods.md)
 - [主题系统：调色板变量、跟随系统行为、新增主题色的步骤](docs/theme.md)
-
-Linux 本机发现流程与 SMAPI 安装/卸载已验证（含真实发行包对游戏副本的端到端测试）；Windows 原生行为、Windows 分支的 SMAPI 安装仍需 Windows 环境验证，macOS 支持尚未实现。Nexus 的匿名搜索已实测，下载全流程需要真实账号签发的链接才能验证。主题与界面观感需要桌面环境人工确认。GitHub Actions 已配置 Windows/Linux 构建检查，运行结果以实际 CI 为准。
