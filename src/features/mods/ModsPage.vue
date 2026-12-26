@@ -71,7 +71,7 @@ function openPage(url: string) {
           {{ onlyUpdates ? t('mods.showAll') : t('mods.showUpdates', { count: mods.updatable.length }) }}
         </button>
       </div>
-      <p v-if="!game.selectedPath" class="muted small">{{ t('mods.noGame') }}</p>
+      <p v-if="!game.selectedPath" class="muted small">{{ t('mods.noGame') }} <RouterLink to="/game">{{ t('overview.manage') }}</RouterLink></p>
       <p v-else class="muted small">
         {{ t('mods.summary', { enabled: mods.enabled.length, disabled: mods.disabled.length }) }}
       </p>
@@ -146,6 +146,7 @@ function openPage(url: string) {
       </TransitionGroup>
     </fieldset>
     <section v-else-if="game.selectedPath && !mods.busy && !mods.error" class="empty" role="status">
+      <AppIcon name="mods" />
       <h2>{{ t('mods.empty') }}</h2>
       <p class="muted">{{ t('mods.emptyHint') }}</p>
     </section>

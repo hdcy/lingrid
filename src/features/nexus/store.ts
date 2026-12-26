@@ -1,8 +1,6 @@
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
-import { isTauri } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { normalizeError, type AppError } from '../../shared/ipc.ts';
+import { normalizeError, onDesktopEvent, type AppError } from '../../shared/ipc.ts';
 import { useGameStore } from '../game/store.ts';
 import { useModsStore } from '../mods/store.ts';
 import { nexusApi } from './api.ts';
@@ -15,7 +13,8 @@ export const useNexusStore = defineStore('nexus', () => {
   const game = useGameStore();
   const mods = useModsStore();
   const results = ref<NexusModSummary[]>([]);
-  const busy = ref(false);
+  const activity = ref<'search' | 'key' | 'install' | null>(null);
+  const busy = computed(() => activity.value !== null);
   const error = ref<AppError | null>(null);
   /** Whether a search has been run, so the empty state is not shown too early. */
   const searched = ref(false);
@@ -31,13 +30,13 @@ export const useNexusStore = defineStore('nexus', () => {
 
   async function search(query: string) {
     if (busy.value) return;
-    busy.value = true;
+    activity.value = 'search';
     error.value = null;
     try {
       results.value = await nexusApi.search(query.trim());
       searched.value = true;
     } catch (cause) { error.value = normalizeError(cause); }
-    finally { busy.value = false; }
+    finally { activity.value = null; }
   }
 
   let reading = Promise.resolve();
@@ -55,10 +54,7 @@ export const useNexusStore = defineStore('nexus', () => {
 
   let listening: Promise<void> | null = null;
   function ensureListening(): Promise<void> {
-    if (!isTauri()) return Promise.resolve();
-    // Subscribe before taking startup links so there is no gap in delivery.
-    listening ??= listen(NXM_EVENT, () => { void receiveLinks(); })
-      .then(receiveLinks)
+    listening ??= onDesktopEvent(NXM_EVENT, receiveLinks, receiveLinks)
       .catch(cause => { listening = null; error.value = normalizeError(cause); });
     return listening;
   }
@@ -97,21 +93,21 @@ export const useNexusStore = defineStore('nexus', () => {
   /** Save the Nexus API key; an empty value clears it. */
   async function saveKey(key: string) {
     if (busy.value) return;
-    busy.value = true;
+    activity.value = 'key';
     error.value = null;
     notice.value = null;
     try {
       await nexusApi.setKey(key);
-      await loadKeyStatus();
+      hasKey.value = await nexusApi.keyStatus();
       notice.value = hasKey.value ? 'nexus.keySaved' : 'nexus.keyCleared';
     } catch (cause) { error.value = normalizeError(cause); }
-    finally { busy.value = false; }
+    finally { activity.value = null; }
   }
 
   /** Install a mod from an `nxm://` link the Nexus website handed out. */
   async function install(path: string, url: string) {
     if (busy.value || game.selectedPath !== path) return;
-    busy.value = true;
+    activity.value = 'install';
     activeLink = url.trim();
     error.value = null;
     notice.value = null;
@@ -126,12 +122,12 @@ export const useNexusStore = defineStore('nexus', () => {
       if (game.selectedPath === path) error.value = normalizeError(cause);
     } finally {
       activeLink = null;
-      busy.value = false;
+      activity.value = null;
     }
   }
 
   return {
-    results, busy, error, searched, hasKey, notice, installed,
+    results, busy, activity, error, searched, hasKey, notice, installed,
     search, ensureListening, loadKeyStatus, saveKey, install,
   };
 });

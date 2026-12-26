@@ -401,6 +401,26 @@ test('only recognized release pages can be opened from an update', () => {
 
 const link = 'nxm://stardewvalley/mods/1/files/2';
 
+test('Nexus shows only the active job and never confirms an unverified key', async t => {
+  const nexus = useNexusStore();
+  const pending = Promise.withResolvers();
+  t.mock.method(nexusApi, 'search', () => pending.promise);
+  const search = nexus.search('Garden');
+  assert.equal(nexus.activity, 'search');
+  assert.equal(nexus.busy, true);
+  pending.resolve([]);
+  await search;
+  assert.equal(nexus.activity, null);
+  t.mock.method(nexusApi, 'setKey', async () => {});
+  t.mock.method(nexusApi, 'keyStatus', async () => { throw { code: 'unexpected' }; });
+  const save = nexus.saveKey('sample');
+  assert.equal(nexus.activity, 'key');
+  await save;
+  assert.equal(nexus.error.code, 'unexpected');
+  assert.equal(nexus.notice, null);
+  assert.equal(nexus.busy, false);
+});
+
 test('a successful Nexus install invalidates the cached dependency scan', async () => {
   const mods = useModsStore();
   useGameStore().selectedPath = '/game';

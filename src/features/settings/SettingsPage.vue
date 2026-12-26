@@ -5,6 +5,7 @@ import { languages, setLocale } from '../../i18n';
 import AppField from '../../shared/AppField.vue';
 import AppIcon from '../../shared/AppIcon.vue';
 import AppMotif from '../../shared/AppMotif.vue';
+import AppProgress from '../../shared/AppProgress.vue';
 import { setThemeAccent, setThemeMode, themeAccent, themeAccents, themeMode, themeModes, type ThemeMode } from '../../shared/theme';
 import { useNexusStore } from '../nexus/store';
 import { useModsStore } from '../mods/store';
@@ -115,11 +116,12 @@ function chooseMode(mode: ThemeMode, event: MouseEvent) {
         <button :disabled="nexus.busy || !apiKey.trim()" @click="saveKey">{{ t('nexus.apiKeySave') }}</button>
         <span v-if="nexus.hasKey" class="muted small">{{ t('nexus.apiKeyStored') }}</span>
       </div>
+      <AppProgress v-if="nexus.activity === 'key'" :label="t('nexus.apiKeySave')" />
       <div v-if="nexus.error" class="notice error" role="alert">{{ errorText(nexus.error.code) }}</div>
     </section>
     <section class="panel">
       <h2 class="section-title">{{ t('settings.about') }}</h2>
-      <p>Lingrid</p>
+      <div class="card-heading"><span class="section-mark"><AppIcon name="leaf" /></span><strong>Lingrid</strong></div>
       <p class="muted small">{{ t('shell.tagline') }}</p>
     </section>
   </section>
@@ -199,6 +201,8 @@ function chooseMode(mode: ThemeMode, event: MouseEvent) {
 .setting-row > .field { width: 240px; max-width: 100%; }
 @media (max-width: 900px) {
   .choices { flex: 1 0 100%; }
+  .choices:lang(ja) button { padding-inline: var(--space-1); }
+  .choices:lang(ja) svg { display: none; }
   .swatches { gap: var(--space-2); }
   .swatch.active { border-radius: 36px; }
   .swatch .chosen { inset: 10px 12px auto auto; width: 18px; height: 18px; }

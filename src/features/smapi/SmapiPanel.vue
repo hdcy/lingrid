@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppConfirm from '../../shared/AppConfirm.vue';
+import AppIcon from '../../shared/AppIcon.vue';
 import AppProgress from '../../shared/AppProgress.vue';
 import { useGameStore } from '../game/store';
 import { useSmapiStore } from './store';
@@ -71,8 +72,9 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
 </script>
 
 <template>
-  <section class="panel smapi-panel" :aria-busy="smapi.busy">
+  <section class="panel smapi-panel" :aria-busy="smapi.busy || smapi.checking">
     <div class="card-heading section-title">
+      <span class="section-mark"><AppIcon name="settings" /></span>
       <h2>{{ t('smapi.title') }}</h2>
       <span class="badge" :class="{ 'badge-accent': smapi.installed }">{{ statusText }}</span>
       <span v-if="smapi.release" class="muted small">{{ t('smapi.latest', { version: smapi.release.version }) }}</span>
@@ -83,10 +85,12 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
       <button :disabled="smapi.busy || smapi.checking || !game.selectedPath" @click="run('check')">
         {{ t(smapi.checking ? 'smapi.checking' : 'smapi.check') }}
       </button>
-      <button v-if="smapi.installed" :disabled="smapi.busy || smapi.busyElsewhere" @click="run('ask')">
+      <button v-if="smapi.installed" class="danger-outline" :disabled="smapi.busy || smapi.busyElsewhere" @click="run('ask')">
         {{ t(smapi.activity === 'uninstall' ? 'smapi.uninstalling' : 'smapi.uninstall') }}
       </button>
     </div>
+    <AppProgress v-if="smapi.checking && !smapi.activity" :label="t('smapi.checking')" />
+    <AppProgress v-if="smapi.activity && !smapi.steps.length" :label="t(smapi.activity === 'install' ? 'smapi.installing' : 'smapi.uninstalling')" />
     <p v-if="!game.selectedPath" class="muted small">{{ t('smapi.noGame') }}</p>
 
     <AppConfirm v-if="smapi.confirmingUninstall"
@@ -149,12 +153,13 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
 </template>
 
 <style scoped>
-.job, .log-panel { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.job, .log-panel { margin-top: var(--space-4); padding: var(--space-4); border-radius: var(--shape-large); background: var(--bg-app); }
 .job-title { font: var(--type-caption); letter-spacing: .7px; color: var(--text-muted); margin: 0 0 var(--space-3); }
 .job-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.job-steps li { display: flex; align-items: baseline; gap: var(--space-2); font: var(--type-small); }
+.job-steps li { display: flex; align-items: baseline; gap: var(--space-2); font: var(--type-small); padding-block: var(--space-1); }
 .step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex-shrink: 0; align-self: center; }
-.job-steps li.running .step-dot { background: var(--warning); }
+.job-steps li.running .step-dot { background: var(--warning); transform: scale(1.35); }
+.job-steps li.running { font-weight: 600; }
 .job-steps li.done .step-dot { background: var(--accent); }
 .job-steps li.failed .step-dot { background: var(--danger-text); }
 .step-name { flex: 1; min-width: 0; }

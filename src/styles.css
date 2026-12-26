@@ -195,6 +195,9 @@ pre, code { font: var(--type-code); white-space: pre-wrap; overflow-wrap: anywhe
 
 .card-heading, .badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .card-heading h2 { margin: 0; overflow-wrap: anywhere; }
+.section-mark { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--shape-medium); color: var(--accent-text); background: var(--accent-soft); }
+.section-mark svg { width: 20px; height: 20px; }
+.page a:not(.button-link) { color: var(--accent); text-underline-offset: 3px; }
 .badge { background: var(--bg-subtle); color: var(--accent-text); border-radius: var(--shape-small); font: var(--type-caption); padding: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
 .badge-off { color: var(--text-muted); }
 .badge-accent { background: var(--accent-soft); font-weight: 650; }
@@ -298,7 +301,7 @@ input[role="switch"]:checked::after {
   border: solid var(--accent);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
-  animation: tick var(--duration-medium) both;
+  animation: tick var(--duration-medium);
 }
 @keyframes tick { 0%, 50% { opacity: 0; } }
 input[role="switch"]:hover:enabled::before { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -306,13 +309,19 @@ input[role="switch"]:active:enabled { --thumb-scale: 1.13; }
 input[role="switch"]:disabled { opacity: .55; cursor: default; }
 
 .notice { padding: var(--space-4) var(--space-5); background: var(--notice-bg); border: 1px solid var(--notice-border); border-radius: var(--shape-large); margin-block: var(--space-4); overflow-wrap: anywhere; }
-.notice.error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.notice.error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); border-inline-start: 4px solid var(--danger-text); }
+.notice[role="alert"], .notice.success { animation: feedback-in var(--duration-medium) var(--ease-standard); }
+@keyframes feedback-in { from { opacity: 0; transform: translateY(6px); } }
 .notice.success { background: var(--success-bg); border-color: var(--success-border); }
 .warning { color: var(--danger-text); }
 .installation.active { box-shadow: inset 0 0 0 2px var(--accent); }
+.installation .selected { display: inline-flex; align-items: center; gap: var(--space-1); border-radius: var(--shape-full); padding: var(--space-2) var(--space-3); }
+.selected svg { width: 16px; height: 16px; }
 .game-path { font: var(--type-code); overflow-wrap: anywhere; margin-block: var(--space-4); text-align: start; }
 .installation-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.empty { padding: var(--space-4) var(--space-6); text-align: center; }
+.empty { padding: var(--space-8) var(--space-6); border-radius: var(--shape-panel); text-align: center; background: var(--bg-subtle); }
+.empty h2 { margin: var(--space-3) 0; }
+.empty > svg { width: 60px; height: 60px; padding: var(--space-4); background: var(--accent-soft); color: var(--accent-text); border-radius: 50% 50% 20% 50%; transform: rotate(-8deg); }
 .warning-list li { margin-block: var(--space-4); }
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); border-top: 1px solid var(--border); padding-block: var(--space-4); }
 .setting-row:last-child { padding-bottom: 0; }
@@ -331,8 +340,12 @@ input[role="switch"]:disabled { opacity: .55; cursor: default; }
   background-repeat: no-repeat;
 }
 .overview-game { display: flex; align-items: center; gap: var(--space-5); }
-.game-cover { width: 72px; height: 76px; background: var(--accent-soft); color: var(--accent-text); border-radius: var(--shape-large); display: grid; place-items: center; flex-shrink: 0; }
-.game-cover svg { width: 36px; height: 36px; }
+.overview-game.highlight { background: var(--accent-soft); color: var(--accent-text); }
+.highlight .button-link { background: var(--accent); color: var(--accent-contrast); border-color: transparent; }
+.highlight .button-link:hover { background: var(--accent-hover); }
+.highlight .game-path { margin-block: var(--space-2) 0; }
+.game-cover { --tile: var(--bg-panel); width: 88px; height: 88px; background: var(--tile); color: var(--accent); border-radius: 50% 50% 50% var(--shape-medium); display: grid; place-items: center; flex-shrink: 0; }
+.game-cover svg { width: 64px; height: 64px; }
 .overview-game-info { flex: 1; min-width: 0; }
 .overview-game-info h2 { font: var(--type-title-large); margin: 0; }
 .overview-game-info .eyebrow { margin-top: 0; }

@@ -1,8 +1,6 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { isTauri } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { normalizeError, type AppError } from '../../shared/ipc.ts';
+import { normalizeError, onDesktopEvent, type AppError } from '../../shared/ipc.ts';
 import { useModsStore } from '../mods/store.ts';
 import { useGameStore } from '../game/store.ts';
 import { smapiApi } from './api.ts';
@@ -65,12 +63,11 @@ export const useSmapiStore = defineStore('smapi', () => {
   let listening: Promise<void> | null = null;
   /** Subscribe once, before work starts, so no early event is missed. */
   function ensureListening(): Promise<void> {
-    if (!isTauri()) return Promise.resolve();
-    listening ??= listen<unknown>(PROGRESS_EVENT, event => {
+    listening ??= onDesktopEvent(PROGRESS_EVENT, payload => {
       if (!activity.value) return;
-      try { steps.value = mergeProgress(steps.value, decodeProgress(event.payload)); }
+      try { steps.value = mergeProgress(steps.value, decodeProgress(payload)); }
       catch { /* Ignore payloads this version does not understand. */ }
-    }).then(() => undefined).catch(() => { listening = null; });
+    }).catch(() => { listening = null; });
     return listening;
   }
 

@@ -1,9 +1,17 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 export async function openExternal(url: string) {
   if (!isTauri()) throw { code: 'desktopRequired' } satisfies AppError;
   await openUrl(url);
+}
+
+/** Stores subscribe once for the lifetime of this window. Subscribe before draining startup links. */
+export async function onDesktopEvent(name: string, handle: (data: unknown) => void, ready?: () => Promise<void>) {
+  if (!isTauri()) return;
+  await listen(name, event => handle(event.payload));
+  await ready?.();
 }
 
 export interface AppError { code: string; detail?: string | null }
