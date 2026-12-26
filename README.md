@@ -2,6 +2,8 @@
 
 Lingrid 是面向 Windows 和 Linux 的《星露谷物语》Mod 管理器，使用 Tauri 2、Vue 3、TypeScript 和 Rust 构建。支持简体中文、英语和日语，可切换亮色、暗色或跟随系统，并提供四组主题色。
 
+0.3.0 采用 Material Design 3 风格的桌面界面。切换页面会记住滚动位置和表单内容。启停 Mod 后，列表就地更新依赖提示。系统开启减少动态效果时，界面会停用过渡动画。
+
 ## 快速上手
 
 1. 在「游戏目录」中选择自动发现的游戏，或手动选择游戏根目录。装有多份游戏时，先确认当前路径。
@@ -44,7 +46,7 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 若系统无法通过 FUSE 挂载 AppImage，可在产物目录中使用自带的解压运行模式。文件名按实际版本替换。
 
 ```sh
-./lingrid_0.2.0_amd64.AppImage --appimage-extract-and-run
+./lingrid_0.3.0_amd64.AppImage --appimage-extract-and-run
 ```
 
 ### Linux 刷新率与 NVIDIA 兼容模式
@@ -54,7 +56,7 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 检测到 NVIDIA 驱动时，只有原生 Wayland 且 WebKitGTK 版本至少为 2.54.6 才默认保留 DMA-BUF 加速。X11、Xwayland 和旧版 WebKitGTK 继续使用防灰屏处理。应用会保留手动设置的 `WEBKIT_DISABLE_DMABUF_RENDERER`。如遇灰屏，可用兼容模式启动：
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./lingrid_0.2.0_amd64.AppImage
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./lingrid_0.3.0_amd64.AppImage
 ```
 
 若问题仍然存在，可同时设置 `WEBKIT_DISABLE_COMPOSITING_MODE=1`。

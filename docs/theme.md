@@ -21,7 +21,7 @@
 | 排版 | 用 `font: var(--type-body)` 这样的简写同时指定字重、字号、行高和字体。标题用 `--type-headline`、`--type-title-large`、`--type-title`，路径和日志用 `--type-code` |
 | 间距 | `--space-*` 的数字表示 4 px 的倍数，例如 `--space-3` 为 12 px |
 | 圆角 | `--shape-small`、`--shape-medium`、`--shape-large`、`--shape-panel`、`--shape-full` |
-| 动效 | `--duration-fast` 为 120 ms，`--duration-medium` 为 250 ms。进度用单调的 `--ease-standard`，按钮回弹用 `--ease-spatial` |
+| 动效 | `--duration-fast` 为 120 ms，`--duration-medium` 为 250 ms，`--duration-page` 为 320 ms，`--duration-theme` 为 480 ms。进度用单调的 `--ease-standard`，按钮回弹用 `--ease-spatial` |
 
 动画优先改变 `transform` 和 `opacity`。按实际时长播放，静止时不持续请求绘制。进度条用 `scaleX` 展示真实下载比例，避免回弹导致进度超出范围。
 
@@ -37,7 +37,7 @@
 
 1. 在 `src/shared/theme.ts` 的 `themeAccents` 和 `index.html` 的首屏列表加入标识符。
 2. 在 `src/styles.css` 为新色定义亮暗两种主色。用 `:root[data-accent='…']` 选择主色、页面底色和相关色阶，再用 `:root[data-theme='dark'][data-accent='…']` 调整暗色表面与选中状态。
-3. 在 `SettingsPage.vue` 的 `.swatch-*` 引用同一主色变量，补齐三种语言的名称。
+3. 在 `SettingsPage.vue` 的 `.swatch-*` 引用同一主色变量。在 `src/shared/AppMotif.vue` 中添加对应插画，补齐三种语言的名称。
 
 ## 验证
 
