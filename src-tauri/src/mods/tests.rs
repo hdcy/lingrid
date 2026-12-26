@@ -454,7 +454,15 @@ fn removing_one_listed_mod_preserves_its_sibling() {
     manage::set_enabled(temp.path(), &one.path, id, false).unwrap();
     assert!(mods.join("Group/.One/manifest.json").is_file());
     assert!(mods.join("Group/Two/manifest.json").is_file());
-    manage::remove(temp.path(), &mods.join("Group/.One"), id).unwrap();
+    // Like the UI, use the refreshed row with its native path separators.
+    let refreshed = scan::scan(temp.path()).unwrap();
+    let disabled = refreshed
+        .iter()
+        .find(|m| m.unique_id.as_deref() == id)
+        .unwrap();
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.path, one.path.with_file_name(".One"));
+    manage::remove(temp.path(), &disabled.path, id).unwrap();
     assert!(mods.join("Group/Two/manifest.json").is_file());
 }
 
