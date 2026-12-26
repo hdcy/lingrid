@@ -8,6 +8,7 @@ Lingrid 是面向 Windows 和 Linux 的《星露谷物语》Mod 管理器，使�
 2. 在同一页的 SMAPI 面板检查安装状态，按需安装、更新或卸载。面板会显示操作进度，也可以查看 SMAPI 游戏日志。
 3. 在「Mod 管理」中点击「从文件安装」选择 ZIP，或在「浏览 Nexus」中按名称或 Mod ID 搜索。搜索无需登录，通过 Nexus 下载需要在「设置」中填写自己的 API Key。
 4. 检查 Mod 卡片上的前置提示，按需启用或停用。切换游戏目录会取消尚未确认的删除操作，并只显示当前目录的扫描结果。
+5. 在「Mod 管理」中点击「检查更新」，可筛选有新版的 Mod 并打开发布页。默认每次启动后自动检查首个选中的游戏目录，可在「设置 → Mod 更新」中关闭。检查只向 smapi.io 发送 Mod ID、版本、公开更新标识和已知的 SMAPI 版本，不会自动下载或安装。
 
 ## 管理与恢复
 
@@ -19,7 +20,7 @@ Lingrid 是面向 Windows 和 Linux 的《星露谷物语》Mod 管理器，使�
 
 修改 Mod 前请先关闭游戏。**删除 Mod 会直接删除整个目录及其中的个人设置，不经过回收站。** 卸载 SMAPI 默认保留用户 Mod。勾选「同时删除 Mods 目录中的所有 Mod」会清空 `Mods`。
 
-目前只支持 ZIP，不支持 `.7z` 和 `.rar`。尚未实现游戏启动、Mod 更新检测或前置依赖最低版本校验。
+目前只支持 ZIP，不支持 `.7z` 和 `.rar`。尚未实现游戏启动或前置依赖最低版本校验。
 
 ## 开发
 
@@ -76,5 +77,5 @@ cargo build --manifest-path src-tauri/Cargo.toml --locked
 - [产品需求](docs/需求文档.md)
 - [目录识别：架构、覆盖范围、接口、扩展方式和验证记录](docs/game-discovery.md)
 - [SMAPI 安装：流程、进度上报、与官方安装器的差异、限制和验证记录](docs/smapi.md)
-- [Mod 扫描、前置依赖、ZIP 安装与 Nexus 下载](docs/mods.md)
+- [Mod 扫描、更新检查、前置依赖、ZIP 安装与 Nexus 下载](docs/mods.md)
 - [主题系统：调色板变量、跟随系统行为、新增主题色的步骤](docs/theme.md)

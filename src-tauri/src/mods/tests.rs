@@ -40,8 +40,35 @@ fn reads_manifest_fields_and_the_nexus_id() {
     assert_eq!(alpha.unique_id.as_deref(), Some("Someone.Alpha"));
     assert_eq!(alpha.description.as_deref(), Some("Does things"));
     assert_eq!(alpha.nexus_id, Some(1234));
+    assert_eq!(alpha.update_keys, ["Nexus:1234", "GitHub:someone/alpha"]);
     assert!(alpha.enabled);
     assert!(!alpha.manifest_missing);
+}
+
+#[test]
+fn reads_legacy_version_components_for_update_checks() {
+    let temp = game();
+    write(
+        &temp.path().join("Mods/Legacy/manifest.json"),
+        r#"{"Version":{"majorversion":1,"MinorVersion":"10","PatchVersion":2,"PrereleaseTag":"rc.1"}}"#,
+    );
+    assert_eq!(scan::scan(temp.path()).unwrap()[0].version, "1.10.2-rc.1");
+}
+
+#[test]
+fn update_keys_keep_public_subkeys_and_omit_private_urls() {
+    let temp = game();
+    write(
+        &temp.path().join("Mods/Alpha/manifest.json"),
+        r#"{"updatekeys":[null," NEXUS:42@Pack ","ModDrop:10","CurseForge:3",
+            "Nexus:0","GitHub:invalid","UpdateManifest:https://example.org/private?token=abc"]}"#,
+    );
+    let mods = scan::scan(temp.path()).unwrap();
+    assert_eq!(mods[0].nexus_id, Some(42));
+    assert_eq!(
+        mods[0].update_keys,
+        ["NEXUS:42@Pack", "ModDrop:10", "CurseForge:3"]
+    );
 }
 
 #[test]

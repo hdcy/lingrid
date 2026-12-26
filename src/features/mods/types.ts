@@ -14,6 +14,7 @@ export interface InstalledMod {
   description: string | null;
   /** Nexus mod id parsed from the manifest's update keys. */
   nexusId: number | null;
+  updateKeys: string[];
   /** Required dependencies that are not installed at all. */
   missingDependencies: string[];
   /** Required dependencies that are installed but disabled, so SMAPI will not load them. */
@@ -21,6 +22,10 @@ export interface InstalledMod {
   /** True for folders without a readable manifest. */
   manifestMissing: boolean;
 }
+
+export type ModUpdate =
+  | { status: 'available'; version: string; url: string | null; recommended: boolean }
+  | { status: 'noUpdate' | 'unknown' | 'failed' };
 
 /** One archive can hold several mods. */
 export interface InstalledModsReport {
@@ -40,6 +45,7 @@ export function decodeMod(value: unknown): InstalledMod {
       || typeof value.author !== 'string' || typeof value.version !== 'string'
       || typeof value.duplicateId !== 'boolean' || !optionalString(value.uniqueId) || !optionalString(value.description)
       || !(value.nexusId === null || typeof value.nexusId === 'number')
+      || !isStringArray(value.updateKeys)
       || !isStringArray(value.missingDependencies)
       || !isStringArray(value.disabledDependencies)
       || typeof value.manifestMissing !== 'boolean') return invalid();
@@ -49,6 +55,38 @@ export function decodeMod(value: unknown): InstalledMod {
 export function decodeMods(value: unknown): InstalledMod[] {
   if (!Array.isArray(value)) return invalid();
   return value.map(decodeMod);
+}
+
+// Restrict links supplied by the update service to public mod pages.
+function releasePage(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  try {
+    const page = new URL(url);
+    if (page.protocol !== 'https:' || page.username || page.password || page.port) return null;
+    const paths: Record<string, RegExp> = {
+      'www.nexusmods.com': /^\/stardewvalley\/mods\/\d+\/?$/,
+      'www.curseforge.com': /^\/stardewvalley\/mods\/[\w-]+\/?$/,
+      'www.moddrop.com': /^\/stardew-valley\/mods\/[\w-]+\/?$/,
+      'community.playstarbound.com': /^\/resources\/[\w.-]+\/?$/,
+      'github.com': /^\/[\w.-]+\/[\w.-]+\/releases(?:\/tag\/[\w.-]+)?\/?$/,
+    };
+    return Object.prototype.hasOwnProperty.call(paths, page.hostname) && paths[page.hostname].test(page.pathname)
+      ? page.origin + page.pathname : null;
+  } catch { return null; }
+}
+
+export function decodeUpdates(value: unknown): ModUpdate[] {
+  if (!Array.isArray(value)) return invalid();
+  return value.map(row => {
+    if (!record(row)) return invalid();
+    const { status, version, url, recommended } = row;
+    if (status === 'available' && typeof version === 'string' && version.trim()
+        && optionalString(url) && typeof recommended === 'boolean') {
+      return { status, version, url: releasePage(url), recommended };
+    }
+    if (status === 'noUpdate' || status === 'unknown' || status === 'failed') return { status };
+    return invalid();
+  });
 }
 
 export function decodeReport(value: unknown): InstalledModsReport {

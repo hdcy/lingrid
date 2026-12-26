@@ -4,9 +4,11 @@ import { useI18n } from 'vue-i18n';
 import { languages, setLocale } from '../../i18n';
 import { setThemeAccent, setThemeMode, themeAccent, themeAccents, themeMode, themeModes } from '../../shared/theme';
 import { useNexusStore } from '../nexus/store';
+import { useModsStore } from '../mods/store';
 
 const { t, te, locale } = useI18n();
 const nexus = useNexusStore();
+const mods = useModsStore();
 const apiKey = ref('');
 const errorText = (code: string) => t(te(`errors.${code}`) ? `errors.${code}` : 'errors.unexpected');
 
@@ -63,6 +65,16 @@ function saveKey() {
       </div>
     </section>
     <section class="panel">
+      <h2 class="section-title">{{ t('settings.modUpdates') }}</h2>
+      <div class="setting-row">
+        <div>
+          <label for="mod-auto-check">{{ t('settings.autoCheck') }}</label>
+          <p id="mod-auto-hint" class="muted small">{{ t('settings.autoCheckHint') }}</p>
+        </div>
+        <input id="mod-auto-check" v-model="mods.autoCheck" type="checkbox" role="switch" aria-describedby="mod-auto-hint" />
+      </div>
+    </section>
+    <section class="panel">
       <h2 class="section-title">{{ t('nexus.apiKeySection') }}</h2>
       <div class="setting-row">
         <div>
@@ -96,6 +108,10 @@ function saveKey() {
 
 <style scoped>
 .setting-label { font-weight: 550; }
+#mod-auto-check { appearance: none; flex: none; width: 40px; height: 23px; border-radius: 14px; margin: 0; padding: 3px; cursor: pointer; background: var(--bg-subtle); }
+#mod-auto-check::before { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: var(--text-muted); }
+#mod-auto-check:checked { background: var(--accent); border-color: var(--accent); }
+#mod-auto-check:checked::before { margin-inline-start: auto; background: var(--accent-contrast); }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .choices button.active { background: var(--accent-soft); border-color: var(--accent-soft-border); color: var(--accent-text); font-weight: 650; }
 .swatches { display: flex; flex-wrap: wrap; gap: 9px; }

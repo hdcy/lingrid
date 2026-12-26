@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { navigation } from './app/navigation';
 import { useGameStore } from './features/game/store';
+import { useModsStore } from './features/mods/store';
 import { useNexusStore } from './features/nexus/store';
 import { preferenceError } from './shared/preferences';
 import AppIcon from './shared/AppIcon.vue';
@@ -11,12 +12,14 @@ import AppIcon from './shared/AppIcon.vue';
 const { t } = useI18n();
 const route = useRoute();
 const game = useGameStore();
+const mods = useModsStore();
 const nexus = useNexusStore();
 const content = ref<HTMLElement | null>(null);
 const pageTitle = computed(() => t(navigation.find(item => item.name === route.name)?.label ?? 'title'));
 const status = computed(() => game.busy ? 'scanning' : game.error || game.selectionNotice ? 'shell.attention' : game.selected ? 'shell.selected' : 'shell.noSelection');
 
 onMounted(() => { void game.scan(); });
+watch(() => game.selectedPath, path => { void mods.selectGame(path); }, { immediate: true });
 // The store queues links until a game is selected and the current job finishes.
 void nexus.ensureListening();
 watchEffect(() => { document.title = `${pageTitle.value} · Lingrid`; });
@@ -41,6 +44,8 @@ watch(() => route.path, async () => {
       <nav :aria-label="t('nav.label')" class="navigation">
         <RouterLink v-for="item in navigation" :key="item.name" :to="item.path" class="nav-item" :class="{ 'nav-bottom': item.bottom }" :title="t(item.label)">
           <AppIcon :name="item.icon" /><span class="nav-label">{{ t(item.label) }}</span>
+          <span v-if="item.name === 'mods' && mods.updatable.length" class="update-count"
+            :title="t('mods.availableCount', { count: mods.updatable.length })">{{ mods.updatable.length }}</span>
         </RouterLink>
       </nav>
       <div class="sidebar-game" :title="game.selected?.path ?? t('shell.noSelection')">
@@ -84,6 +89,7 @@ watch(() => route.path, async () => {
 .nav-item:hover { background: var(--bg-hover); color: var(--accent-text); }
 .nav-item.router-link-exact-active { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-soft-border); font-weight: 650; }
 .nav-bottom { margin-top: auto; }
+.update-count { margin-inline-start: auto; padding: 0 7px; font-size: 12px; font-weight: 650; border-radius: 10px; background: var(--accent); color: var(--accent-contrast); }
 .sidebar-game { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 15px 10px 2px; border-top: 1px solid var(--border); }
 .sidebar-game-copy { display: flex; flex-direction: column; min-width: 0; }
 .sidebar-game-copy span { font-size: 10px; color: var(--text-muted); }
@@ -108,7 +114,8 @@ watch(() => route.path, async () => {
   .brand { justify-content: center; padding-inline: 0; }
   .brand-copy, .nav-caption, .sidebar-game-copy { display: none; }
   .nav-label { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-  .nav-item { justify-content: center; padding-inline: 0; }
+  .nav-item { position: relative; justify-content: center; padding-inline: 0; }
+  .update-count { position: absolute; top: -1px; inset-inline-end: -1px; padding: 0 4px; font-size: 10px; }
   .sidebar-game { justify-content: center; padding-inline: 0; }
   .page-content { padding: 20px; }
   .workspace-header { padding-inline: 20px; }

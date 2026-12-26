@@ -123,6 +123,7 @@ pub fn run() {
             smapi::commands::install_smapi,
             smapi::commands::uninstall_smapi,
             mods::commands::list_mods,
+            mods::commands::check_mod_updates,
             mods::commands::set_mod_enabled,
             mods::commands::remove_mod,
             mods::commands::pick_mod_archive,

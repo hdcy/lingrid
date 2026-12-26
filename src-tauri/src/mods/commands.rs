@@ -1,7 +1,7 @@
 use super::{
     install, manage,
     model::{InstalledMod, InstalledModsReport},
-    scan,
+    scan, updates,
 };
 use crate::{
     error::AppError,
@@ -20,6 +20,17 @@ pub async fn list_mods(path: String) -> Result<Vec<InstalledMod>, AppError> {
     })
     .await
     .map_err(|e| AppError::with_detail("modsUnreadable", e))?
+}
+
+/// Check a snapshot of the visible list without holding the game-files lock during I/O.
+#[tauri::command]
+pub async fn check_mod_updates(
+    mods: Vec<updates::Query>,
+    api_version: Option<String>,
+) -> Result<Vec<updates::UpdateResult>, AppError> {
+    tauri::async_runtime::spawn_blocking(move || updates::check(mods, api_version.as_deref()))
+        .await
+        .map_err(|e| AppError::with_detail("modUpdatesUnavailable", e))?
 }
 
 /// Turn a mod on or off. SMAPI skips folders whose name starts with a dot.

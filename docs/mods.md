@@ -8,6 +8,7 @@
 src-tauri/src/mods/
   model.rs      InstalledMod、安装结果
   scan.rs       扫描 Mods 目录、解析 manifest.json
+  updates.rs    过滤公开更新标识、查询 SMAPI、判断可用版本
   manage.rs     启用/停用（重命名）与删除
   install.rs    从 zip 安装：解压、定位 manifest、落盘
   commands.rs   Tauri 命令
@@ -31,6 +32,13 @@ src/features/nexus/   Nexus 浏览页面、nxm 安装入口，API key 设置
 - 停用时给 Mod 目录名加前导点，启用时去掉前导点。父目录名以点开头时，整个分组都处于停用状态，无法单独启用子项。
 - 忽略 `.cache`、`__MACOSX`、`.DS_Store` 和无清单的隐藏目录。顶层普通目录内没有任何清单时仍会列出，但不提供启停操作。
 - 启停和删除使用真实路径 `modPath` 和清单 ID `uniqueId`。后端重新扫描所选游戏，路径或 ID 不匹配即停止。改名遇到已占用的目标也会停止。
+
+## Mod 更新检查
+
+- 「Mod 管理 → 检查更新」先重新扫描所选目录，再检查启用和停用的 Mod。侧栏显示有新版的数量，列表支持只看有新版的 Mod。「查看新版」打开发布页，检查本身不下载、不改动 Mod。
+- 默认每次启动后只为第一个选中的游戏目录检查一次。「设置 → Mod 更新」可关闭自动检查，偏好保存在本机。刷新列表、切换目录或安装、删除、启停后，旧结果失效，不触发额外联网。
+- 通过 [SMAPI 更新接口](https://github.com/Pathoschild/SMAPI/blob/develop/docs/technical/web.md#mods-endpoint) 每批查询最多 100 项，无需 Nexus API Key。只发送清单 ID、版本、公开更新标识和已知的 SMAPI 版本。支持 Nexus、GitHub、ModDrop、CurseForge 和 Chucklefish。不发送自定义更新网址、文件路径或配置。没有更新标识时仍可按 ID 匹配 SMAPI 收录的 Mod。
+- 优先显示 SMAPI 推荐的新版。无法确定 SMAPI 版本时，仅比较公开主版本并标明兼容性未知。不会向稳定版提示预发布版。缺少 ID、版本无法解析或查不到版本时显示「无法判断版本」，请求失败时显示「检查失败」。
 
 ## 从压缩包安装
 
@@ -136,7 +144,6 @@ Mod Organizer 2 的源码显示它拦截 `nxm://` 协议并把链接交给自己
 - **只支持 zip**：`.7z` / `.rar` 会报「压缩包内容异常」。Nexus 上这类包少见但存在。
 - **搜索结果是按相关度返回的前 20 条**，没有分页、排序、分类或按作者筛选。
 - **不读取 Mod 的远程详情页**（描述、图片、文件列表需要额外的 API 调用与 key）。
-- **不做 Mod 更新检测**：只有 SMAPI 自己会提示更新，管理器不比对版本。
 - 删除操作**不会进回收站**，直接 `remove_dir_all`。
 - Nexus 的下载次数配额（免费/Premium 的每日上限）未在界面中提示，超限时表现为下载被拒。
 - 修改 `Mods` 目录前不会检查游戏是否在运行；游戏运行中改名或删除可能导致 SMAPI 报错（界面错误文案里提示先关闭游戏）。
@@ -146,6 +153,7 @@ Mod Organizer 2 的源码显示它拦截 `nxm://` 协议并把链接交给自己
 | 命令 | 输入 | 返回 |
 | --- | --- | --- |
 | `list_mods` | `{ path }` | `InstalledMod[]` |
+| `check_mod_updates` | `{ mods: [{ id, installedVersion, updateKeys }], apiVersion }` | 与请求顺序一致的 `ModUpdate[]` |
 | `set_mod_enabled` | `{ path, modPath, uniqueId, enabled }` | 无 |
 | `remove_mod` | `{ path, modPath, uniqueId }` | 无 |
 | `pick_mod_archive` | 无 | 路径或取消时的 `null` |

@@ -26,6 +26,8 @@ pub struct InstalledMod {
     pub description: Option<String>,
     /// Nexus mod id taken from the manifest's update keys, when it declares one.
     pub nexus_id: Option<u64>,
+    /// Supported public sources for SMAPI's update service.
+    pub update_keys: Vec<String>,
     /// Required dependencies (`UniqueID`s) that are not installed at all.
     pub missing_dependencies: Vec<String>,
     /// Required dependencies that are installed but currently disabled, and therefore

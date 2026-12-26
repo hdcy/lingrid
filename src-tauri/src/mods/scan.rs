@@ -1,4 +1,4 @@
-use super::model::InstalledMod;
+use super::{model::InstalledMod, updates};
 use crate::error::AppError;
 use serde_json::{Map, Value};
 use std::{
@@ -20,7 +20,7 @@ struct Manifest {
     version: String,
     unique_id: Option<String>,
     description: Option<String>,
-    nexus_id: Option<u64>,
+    update_keys: Vec<String>,
     dependencies: Vec<String>,
 }
 
@@ -76,7 +76,8 @@ pub fn scan(game_dir: &Path) -> Result<Vec<InstalledMod>, AppError> {
                     unique_id: manifest.unique_id,
                     duplicate_id: false,
                     description: manifest.description,
-                    nexus_id: manifest.nexus_id,
+                    nexus_id: nexus_id(&manifest.update_keys),
+                    update_keys: manifest.update_keys,
                     missing_dependencies: Vec::new(),
                     disabled_dependencies: Vec::new(),
                     manifest_missing,
@@ -169,7 +170,16 @@ fn read_manifest(path: &Path) -> Option<Manifest> {
         version: version_field(object),
         unique_id: Some(text_field(object, "UniqueID")).filter(|value| !value.is_empty()),
         description: Some(text_field(object, "Description")).filter(|value| !value.is_empty()),
-        nexus_id: nexus_id(object),
+        update_keys: field(object, "UpdateKeys")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|key| updates::public_key(key))
+            .take(16)
+            .map(str::to_owned)
+            .collect(),
         dependencies: dependencies(object),
     })
 }
@@ -190,15 +200,37 @@ fn text_field(object: &Map<String, Value>, name: &str) -> String {
         .to_owned()
 }
 
-/// `Version` is normally a string, but objects appear in the wild; render them readably.
+/// Older manifests store SMAPI's version components in a JSON object.
+fn object_version(map: &Map<String, Value>) -> Option<String> {
+    let number = |key| match field(map, key)? {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    };
+    let major = number("MajorVersion")?;
+    let minor = number("MinorVersion")?;
+    let patch = match field(map, "PatchVersion") {
+        None => 0,
+        Some(_) => number("PatchVersion")?,
+    };
+    let tag = text_field(map, "PrereleaseTag");
+    let mut version = format!("{major}.{minor}.{patch}");
+    if !tag.is_empty() {
+        version.push('-');
+        version.push_str(&tag);
+    }
+    Some(version)
+}
+
 fn version_field(object: &Map<String, Value>) -> String {
     match field(object, "Version") {
         Some(Value::String(text)) => text.trim().to_owned(),
-        Some(Value::Object(map)) => map
-            .iter()
-            .filter_map(|(key, value)| value.as_str().map(|text| format!("{key} {text}")))
-            .collect::<Vec<_>>()
-            .join(", "),
+        Some(Value::Object(map)) => object_version(map).unwrap_or_else(|| {
+            map.iter()
+                .filter_map(|(key, value)| value.as_str().map(|text| format!("{key} {text}")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
         Some(other) => other.to_string(),
         None => String::new(),
     }
@@ -222,15 +254,12 @@ fn dependencies(object: &Map<String, Value>) -> Vec<String> {
 }
 
 /// `UpdateKeys: ["Nexus:2400", …]` links a folder back to its Nexus page.
-fn nexus_id(object: &Map<String, Value>) -> Option<u64> {
-    field(object, "UpdateKeys")?
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .find_map(|key| {
-            let (kind, id) = key.split_once(':')?;
-            kind.eq_ignore_ascii_case("nexus")
-                .then(|| id.trim().parse().ok())
-                .flatten()
-        })
+fn nexus_id(keys: &[String]) -> Option<u64> {
+    keys.iter().find_map(|key| {
+        let (kind, id) = key.split_once(':')?;
+        let id = id.split('@').next()?;
+        kind.eq_ignore_ascii_case("nexus")
+            .then(|| id.trim().parse().ok())
+            .flatten()
+    })
 }

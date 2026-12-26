@@ -1,8 +1,12 @@
 import { call } from '../../shared/ipc.ts';
-import { decodeMods, decodeReport, type InstalledMod } from './types.ts';
+import { decodeMods, decodeReport, decodeUpdates, type InstalledMod } from './types.ts';
 
 export const modsApi = {
   list: (path: string) => call('list_mods', { path }, decodeMods),
+  checkUpdates: (rows: InstalledMod[], apiVersion: string | null) => call('check_mod_updates', {
+    mods: rows.map(({ uniqueId, version, updateKeys }) => ({ id: uniqueId, installedVersion: version, updateKeys })),
+    apiVersion,
+  }, decodeUpdates),
   setEnabled: (path: string, mod: InstalledMod, enabled: boolean) =>
     call('set_mod_enabled', { path, modPath: mod.path, uniqueId: mod.uniqueId, enabled }, () => undefined),
   remove: (path: string, mod: InstalledMod) => call('remove_mod', { path, modPath: mod.path, uniqueId: mod.uniqueId }, () => undefined),

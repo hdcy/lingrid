@@ -5,11 +5,13 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 import { setImmediate } from 'node:timers/promises';
 import { useGameStore } from '../src/features/game/store.ts';
+import { preferenceError } from '../src/shared/preferences.ts';
 import { nexusApi } from '../src/features/nexus/api.ts';
 import { useNexusStore } from '../src/features/nexus/store.ts';
 import { modsApi } from '../src/features/mods/api.ts';
+import { smapiApi } from '../src/features/smapi/api.ts';
 import { useModsStore } from '../src/features/mods/store.ts';
-import { decodeMod, decodeMods, decodeReport } from '../src/features/mods/types.ts';
+import { decodeMod, decodeMods, decodeReport, decodeUpdates } from '../src/features/mods/types.ts';
 
 const mod = overrides => ({
   folder: 'Alpha',
@@ -23,6 +25,7 @@ const mod = overrides => ({
   uniqueId: 'A.Alpha',
   description: null,
   nexusId: 1234,
+  updateKeys: ['Nexus:1234'],
   missingDependencies: [],
   disabledDependencies: [],
   manifestMissing: false,
@@ -32,6 +35,12 @@ const mod = overrides => ({
 let calls;
 beforeEach(() => {
   calls = [];
+  const preferences = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => preferences.get(key) ?? null,
+    setItem: (key, value) => preferences.set(key, value),
+  } });
+  preferenceError.value = false;
   setActivePinia(createPinia());
   modsApi.list = async () => { calls.push('list'); return [mod()]; };
   modsApi.setEnabled = async (path, mod, enabled) => { calls.push(`enabled:${mod.path}:${enabled}`); };
@@ -115,6 +124,7 @@ test('mod payloads are validated at the IPC boundary', () => {
   assert.deepEqual(decodeMods([mod()]), [mod()]);
   assert.throws(() => decodeMod(mod({ enabled: 'yes' })));
   assert.throws(() => decodeMod(mod({ nexusId: '1234' })));
+  assert.throws(() => decodeMod(mod({ updateKeys: [1234] })));
   assert.throws(() => decodeMod(mod({ uniqueId: undefined })));
   assert.throws(() => decodeMod(mod({ duplicateId: 1 })));
   assert.throws(() => decodeMod(mod({ disabledByParent: null })));
@@ -182,6 +192,147 @@ test('changing games and returning during the picker invalidates the old install
   await install;
   assert.deepEqual(calls, ['list', 'list', 'list']);
   assert.equal(store.notice, null);
+});
+
+const available = {
+  status: 'available', version: '1.10.0', recommended: true, url: 'https://www.nexusmods.com/stardewvalley/mods/1234',
+};
+
+test('startup checks the first selected game once and a saved opt-out still allows manual checks', async t => {
+  const status = t.mock.method(smapiApi, 'status', async () => ({ version: '4.2.0' }));
+  const check = t.mock.method(modsApi, 'checkUpdates', async () => [available]);
+  const first = useModsStore();
+  await first.selectGame(null);
+  assert.equal(check.mock.callCount(), 0);
+  await first.selectGame('/A');
+  assert.equal(first.updatable.length, 1);
+  assert.equal(check.mock.calls[0].arguments[1], '4.2.0');
+  await first.selectGame('/B');
+  await first.selectGame('/A');
+  assert.equal(first.updateSummary, null);
+  assert.equal(check.mock.callCount(), 1);
+  first.autoCheck = false;
+
+  setActivePinia(createPinia());
+  const second = useModsStore();
+  assert.equal(second.autoCheck, false);
+  await second.selectGame('/A');
+  assert.equal(status.mock.callCount(), 1);
+  await second.checkUpdates('/A');
+  assert.equal(check.mock.callCount(), 2);
+  assert.deepEqual(second.updateSummary, { available: 1, noUpdate: 0, unknown: 0, failed: 0 });
+  second.autoCheck = true;
+  setActivePinia(createPinia());
+  await useModsStore().selectGame('/A');
+  assert.equal(check.mock.callCount(), 3);
+});
+
+test('unreadable preferences or disabling the switch before a check prevent automatic requests', async t => {
+  const check = t.mock.method(modsApi, 'checkUpdates', async () => [available]);
+  const status = t.mock.method(smapiApi, 'status', async () => ({ version: null }));
+  const store = useModsStore();
+  const loading = store.selectGame('/A');
+  store.autoCheck = false;
+  await loading;
+  localStorage.getItem = () => { throw new Error('unavailable'); };
+  setActivePinia(createPinia());
+  const reopened = useModsStore();
+  await reopened.selectGame('/A');
+  assert.equal(reopened.autoCheck, false);
+  assert.equal(status.mock.callCount(), 0);
+  assert.equal(check.mock.callCount(), 0);
+});
+
+test('a manual check reads the current manifest and coalesces identical backups', async t => {
+  const store = useModsStore();
+  await store.refresh('/game');
+  modsApi.list = async () => [mod({ version: '2.0' }), mod({ version: '2.0', path: '/game/Mods/.Alpha', enabled: false })];
+  t.mock.method(smapiApi, 'status', async () => ({ version: null }));
+  const check = t.mock.method(modsApi, 'checkUpdates', async () => [{ status: 'noUpdate' }]);
+  await store.checkUpdates('/game');
+  assert.equal(check.mock.callCount(), 1);
+  assert.deepEqual(check.mock.calls[0].arguments[0].map(row => row.version), ['2.0']);
+  assert.equal(store.updateSummary.noUpdate, 2);
+});
+
+test('separate copies are checked independently and incomplete manifests stay unknown', async t => {
+  const store = useModsStore();
+  modsApi.list = async () => [mod(), mod({ enabled: false, uniqueId: 'a.alpha', version: '2.0.0', path: '/game/Mods/.Alpha' }),
+    mod({ uniqueId: null, manifestMissing: true }), mod({ version: '' })];
+  const status = t.mock.method(smapiApi, 'status', async () => ({ version: null }));
+  const check = t.mock.method(modsApi, 'checkUpdates', async (batch, api) => {
+    assert.equal(batch.length, 1);
+    assert.equal(api, null);
+    return [batch[0].enabled ? available : { status: 'noUpdate' }];
+  });
+  await store.refresh('/game');
+  await store.checkUpdates('/game');
+  assert.equal(status.mock.callCount(), 1);
+  assert.equal(check.mock.callCount(), 2);
+  assert.deepEqual(store.updateSummary, { available: 1, noUpdate: 1, unknown: 2, failed: 0 });
+  assert.equal(store.updatable[0].path, '/game/Mods/Alpha');
+  await store.changed('/game');
+  assert.equal(store.updateSummary, null);
+});
+
+test('a failed batch preserves completed results and a manual retry clears the error', async t => {
+  const store = useModsStore();
+  modsApi.list = async () => Array.from({ length: 101 }, (_, i) => mod({ uniqueId: 'A.' + i, path: '/game/Mods/' + i }));
+  t.mock.method(smapiApi, 'status', async () => ({ version: null }));
+  let offline = true;
+  const check = t.mock.method(modsApi, 'checkUpdates', async batch => {
+    if (batch.length === 1 && offline) throw { code: 'modUpdatesUnavailable' };
+    return batch.map(() => available);
+  });
+  await store.refresh('/game');
+  await store.checkUpdates('/game');
+  assert.equal(check.mock.callCount(), 2);
+  assert.equal(store.updateError.code, 'modUpdatesUnavailable');
+  assert.equal(store.error, null);
+  assert.deepEqual(store.updateSummary, { available: 100, noUpdate: 0, unknown: 0, failed: 1 });
+  offline = false;
+  await store.checkUpdates('/game');
+  assert.equal(store.updateError, null);
+  assert.equal(store.updatable.length, 101);
+});
+
+test('an old check cannot update a new scan, unlock its button or submit later batches', async t => {
+  const store = useModsStore();
+  const old = Promise.withResolvers();
+  const fresh = Promise.withResolvers();
+  modsApi.list = async () => [mod(), mod({ enabled: false, version: '2.0.0', path: '/game/Mods/.Alpha' })];
+  t.mock.method(smapiApi, 'status', async () => ({ version: null }));
+  const check = t.mock.method(modsApi, 'checkUpdates', () => old.promise);
+  const pending = store.selectGame('/A');
+  await setImmediate();
+  await store.checkUpdates('/A');
+  assert.equal(check.mock.callCount(), 1);
+  await store.selectGame('/B');
+  modsApi.list = async () => [mod()];
+  await store.selectGame('/A');
+  check.mock.mockImplementation(() => fresh.promise);
+  const active = store.checkUpdates('/A');
+  old.resolve([available]);
+  await pending;
+  assert.equal(store.checking, true);
+  assert.equal(store.updateSummary, null);
+  assert.equal(check.mock.callCount(), 2);
+  fresh.resolve([{ status: 'noUpdate' }]);
+  await active;
+  assert.equal(store.checking, false);
+  assert.equal(store.updateSummary.noUpdate, 1);
+});
+
+test('only recognized release pages can be opened from an update', () => {
+  assert.deepEqual(decodeUpdates([available]), [available]);
+  for (const url of ['file:///tmp/run', 'https://www.nexusmods.com.evil.test/stardewvalley/mods/1',
+    'https://github.com/owner/repo/actions', 'https://evil.test@github.com/x/y/releases', 'http://github.com/x/y/releases']) {
+    assert.equal(decodeUpdates([{ ...available, url }])[0].url, null);
+  }
+  const github = 'https://github.com/author/mod/releases/tag/1.0';
+  assert.equal(decodeUpdates([{ ...available, url: github + '?key=private' }])[0].url, github);
+  assert.throws(() => decodeUpdates([{ ...available, version: 2 }]));
+  assert.throws(() => decodeUpdates([{ status: 'installed' }]));
 });
 
 const link = 'nxm://stardewvalley/mods/1/files/2';
