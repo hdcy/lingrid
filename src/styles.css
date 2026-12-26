@@ -288,6 +288,19 @@ input[role="switch"]::before {
 }
 input[role="switch"]:checked { --thumb-x: 20px; --thumb-scale: 1; border-color: var(--accent); background: var(--accent); }
 input[role="switch"]:checked::before { background: var(--accent-contrast); }
+input[role="switch"]:checked::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 30px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  animation: tick var(--duration-medium) both;
+}
+@keyframes tick { 0%, 50% { opacity: 0; } }
 input[role="switch"]:hover:enabled::before { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 12%, transparent); }
 input[role="switch"]:active:enabled { --thumb-scale: 1.13; }
 input[role="switch"]:disabled { opacity: .55; cursor: default; }

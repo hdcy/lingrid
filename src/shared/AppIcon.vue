@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ name: 'overview' | 'folder' | 'settings' | 'leaf' | 'mods' | 'search' | 'arrow' | 'close' | 'add' | 'refresh' }>();
+defineProps<{ name: 'overview' | 'folder' | 'settings' | 'leaf' | 'mods' | 'search' | 'arrow' | 'close' | 'add' | 'refresh' | 'light' | 'dark' | 'system' | 'check' }>();
 </script>
 
 <template>
@@ -22,6 +22,14 @@ defineProps<{ name: 'overview' | 'folder' | 'settings' | 'leaf' | 'mods' | 'sear
     <template v-else-if="name === 'leaf'">
       <path d="M20 4c-8-2-15 2-15 8a6 6 0 0 0 6 6c6 0 9-6 9-14Z" /><path d="M4 21 15 10" />
     </template>
+    <template v-else-if="name === 'light'">
+      <circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+    </template>
+    <path v-else-if="name === 'dark'" d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z" />
+    <template v-else-if="name === 'system'">
+      <rect x="3" y="4" width="18" height="13" rx="2" /><path d="M12 17v3m-4 0h8" />
+    </template>
+    <path v-else-if="name === 'check'" d="m5 12 5 5 9-10" stroke-width="2.6" />
     <path v-else-if="name === 'close'" d="m6 6 12 12M6 18 18 6" />
     <path v-else-if="name === 'add'" d="M5 12h14M12 5v14" />
     <path v-else-if="name === 'refresh'" d="M20 11a8 8 0 1 0-1.9 6.3M20 5v6h-6" />
