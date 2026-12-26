@@ -161,30 +161,24 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
 </template>
 
 <style scoped>
-.smapi-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.smapi-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
 .smapi-heading .section-title { margin: 0; }
 .badge.current { background: var(--accent-soft); color: var(--accent-text); }
-.job, .log-panel { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
-.job-title { font-size: 11px; font-weight: 700; letter-spacing: .7px; color: var(--text-muted); margin: 0 0 11px; }
-.job-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.job-steps li { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
+.job, .log-panel { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.job-title { font: var(--type-caption); letter-spacing: .7px; color: var(--text-muted); margin: 0 0 var(--space-3); }
+.job-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.job-steps li { display: flex; align-items: baseline; gap: var(--space-2); font: var(--type-small); }
 .step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex-shrink: 0; align-self: center; }
-.job-steps li.running .step-dot { background: var(--notice-border); }
+.job-steps li.running .step-dot { background: var(--warning); }
 .job-steps li.done .step-dot { background: var(--accent); }
 .job-steps li.failed .step-dot { background: var(--danger-text); }
 .step-name { flex: 1; min-width: 0; }
 .step-detail { flex-shrink: 0; }
-.progress { margin-top: 12px; height: 6px; border-radius: 3px; background: var(--bg-subtle); overflow: hidden; }
-.progress span { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .25s ease; }
-:root[data-reduced-motion] .progress span { transition: none; }
-.confirm { margin-top: 16px; padding: 16px 18px; border: 1px solid var(--danger-border); background: var(--danger-bg); border-radius: 8px; }
-.confirm p { margin-block: 0 8px; }
-.checkbox { display: flex; align-items: center; gap: 9px; font-size: 13px; margin-block: 10px; }
-.checkbox input { width: 16px; height: 16px; accent-color: var(--accent); }
-.warning { color: var(--danger-text); }
-button.danger { background: var(--danger-text); border-color: var(--danger-text); color: var(--bg-panel); }
-button.danger:hover:not(:disabled) { background: var(--danger-text); border-color: var(--danger-text); opacity: .88; }
-.log-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.log-path { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-.log-body { max-height: 320px; overflow: auto; background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin: 0; }
+.progress { margin-top: var(--space-3); height: 6px; border-radius: var(--shape-full); background: var(--bg-subtle); overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform var(--duration-medium) var(--ease-standard); }
+.checkbox { display: flex; align-items: center; gap: var(--space-2); font: var(--type-small); margin-block: var(--space-3); }
+.checkbox input { width: 16px; height: 16px; }
+.log-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.log-path { font: var(--type-code); overflow-wrap: anywhere; }
+.log-body { max-height: 320px; overflow: auto; background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--shape-medium); padding: var(--space-3); margin: 0; }
 </style>

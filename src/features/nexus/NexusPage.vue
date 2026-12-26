@@ -133,9 +133,7 @@ function installFromNxm() {
 
 <style scoped>
 .search-form { margin-top: 0; }
-.nexus-result { padding: 18px 20px; }
-.nexus-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
-.nexus-name { font-size: 15px; margin: 0; }
-.nexus-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
-.warning { color: var(--danger-text); }
+.nexus-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.nexus-name { margin: 0; overflow-wrap: anywhere; }
+.nexus-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
 </style>

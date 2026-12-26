@@ -9,17 +9,18 @@
       // Applied before the first paint so a dark theme does not flash white. The same
       // values are re-applied from src/shared/theme.ts once the app starts.
       (function () {
+        var accents = ['forest', 'ocean', 'violet', 'amber'];
+        var mode, accent;
         try {
-          var accents = ['forest', 'ocean', 'violet', 'amber'];
-          var mode = localStorage.getItem('lingrid.themeMode.v1') || 'system';
-          var accent = localStorage.getItem('lingrid.themeAccent.v1');
-          var dark = mode === 'dark'
-            || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-          document.documentElement.dataset.accent = accents.indexOf(accent) >= 0 ? accent : 'forest';
+          mode = localStorage.getItem('lingrid.themeMode.v1');
+          accent = localStorage.getItem('lingrid.themeAccent.v1');
         } catch (error) {
-          // Preferences unavailable; the app applies its defaults when it starts.
+          // Use the system appearance even when storage is unavailable.
         }
+        var dark = mode === 'dark'
+          || (mode !== 'light' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        document.documentElement.dataset.accent = accents.includes(accent) ? accent : 'forest';
       })();
     </script>
   </head>

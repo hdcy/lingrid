@@ -145,17 +145,11 @@ function openPage(url: string) {
 </template>
 
 <style scoped>
-.mod-card { padding: 18px 20px; }
-.mod-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
-.mod-name { font-size: 15px; margin: 0; }
+.mod-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.mod-name { margin: 0; overflow-wrap: anywhere; }
 .mod-disabled .mod-name { color: var(--text-muted); }
 .badge-off { background: var(--bg-subtle); color: var(--text-muted); }
 .badge-update { background: var(--accent-soft); color: var(--accent-text); font-weight: 650; }
 .badge-warn { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
-.mod-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
-.confirm { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--danger-border); background: var(--danger-bg); border-radius: 8px; }
-.confirm p { margin-block: 0 8px; }
-.warning { color: var(--danger-text); }
-button.danger { background: var(--danger-text); border-color: var(--danger-text); color: var(--bg-panel); }
-button.danger:hover:not(:disabled) { background: var(--danger-text); border-color: var(--danger-text); opacity: .88; }
+.mod-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
 </style>

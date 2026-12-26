@@ -15,6 +15,8 @@ const isAccent = (value: string | null): value is ThemeAccent => themeAccents.in
 
 // `matchMedia` is absent outside a browser (tests), and in older WebViews.
 const darkQuery = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-color-scheme: dark)');
+const systemDark = ref(darkQuery?.matches ?? false);
+darkQuery?.addEventListener?.('change', () => { systemDark.value = darkQuery.matches; });
 
 /** Stored values come from localStorage and may be stale or hand-edited. */
 export function normalizeMode(value: string | null): ThemeMode {
@@ -38,7 +40,7 @@ export const themeAccent = ref<ThemeAccent>(readAccent());
 
 /** `system` resolves through the OS preference, so CSS only ever sees light or dark. */
 export const resolvedMode = computed<'light' | 'dark'>(() =>
-  themeMode.value === 'system' ? (darkQuery?.matches ? 'dark' : 'light') : themeMode.value);
+  themeMode.value === 'system' ? (systemDark.value ? 'dark' : 'light') : themeMode.value);
 
 /** Publish the current theme on <html>; every colour in styles.css hangs off these. */
 export function applyTheme() {
@@ -59,4 +61,3 @@ export function setThemeAccent(accent: ThemeAccent) {
 watch([resolvedMode, themeAccent], applyTheme, { immediate: true });
 watch(themeMode, mode => writePreference(MODE_KEY, mode));
 watch(themeAccent, accent => writePreference(ACCENT_KEY, accent));
-darkQuery?.addEventListener?.('change', applyTheme);

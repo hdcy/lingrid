@@ -107,20 +107,19 @@ function saveKey() {
 </template>
 
 <style scoped>
-.setting-label { font-weight: 550; }
-#mod-auto-check { appearance: none; flex: none; width: 40px; height: 23px; border-radius: 14px; margin: 0; padding: 3px; cursor: pointer; background: var(--bg-subtle); }
-#mod-auto-check::before { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: var(--text-muted); }
+.setting-label { font: var(--type-label); }
+#mod-auto-check { appearance: none; flex: none; width: 40px; height: 24px; border-radius: var(--shape-full); margin: 0; padding: 3px; cursor: pointer; background: var(--bg-subtle); }
+#mod-auto-check::before { content: ''; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--text-muted); }
 #mod-auto-check:checked { background: var(--accent); border-color: var(--accent); }
 #mod-auto-check:checked::before { margin-inline-start: auto; background: var(--accent-contrast); }
-.choices { display: flex; flex-wrap: wrap; gap: 6px; }
-.choices button.active { background: var(--accent-soft); border-color: var(--accent-soft-border); color: var(--accent-text); font-weight: 650; }
-.swatches { display: flex; flex-wrap: wrap; gap: 9px; }
-.swatch { width: 30px; height: 30px; padding: 0; border-radius: 8px; border: 2px solid var(--border-strong); }
-.swatch.active { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg-panel) inset; }
-.swatch-forest { background: #315d43; }
-.swatch-ocean { background: #1f5d7a; }
-.swatch-violet { background: #5b3f8f; }
-.swatch-amber { background: #96601a; }
-.nexus-actions { margin-top: 14px; align-items: center; }
-#nexus-key { min-width: 240px; max-width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
+.choices, .swatches { display: flex; flex-wrap: wrap; gap: var(--space-2); max-width: 100%; }
+.choices button.active { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-text); font-weight: 650; }
+.swatch { width: 40px; height: 40px; padding: 0; border-radius: var(--shape-full); border: 2px solid var(--bg-panel); }
+.swatch.active { border-color: var(--text); box-shadow: 0 0 0 3px var(--bg-panel) inset; }
+.swatch-forest { background: var(--forest); }
+.swatch-ocean { background: var(--ocean); }
+.swatch-violet { background: var(--violet); }
+.swatch-amber { background: var(--amber); }
+.nexus-actions { margin-top: var(--space-4); align-items: center; }
+#nexus-key { min-width: 240px; max-width: 100%; font: var(--type-code); }
 </style>

@@ -1,56 +1,38 @@
-# 主题系统：实现与扩展
+# 主题与界面样式
 
-界面支持亮色 / 暗色 / 跟随系统三种外观，以及四组预设主题色。所有颜色集中在一处，组件样式只引用变量。
+`src/styles.css` 定义四组主题色、明暗两套外观，以及桌面端的排版、间距、圆角和动效。各页面引用同一套 CSS 变量。新增组件时先按用途选变量，避免在组件内重复写色值。
 
-## 结构
+## 外观与偏好
 
-```text
-src/styles.css          调色板定义（模式 × 主题色的变量）与基础样式
-src/shared/theme.ts     主题状态、跟随系统、持久化与校验
-src/features/settings/SettingsPage.vue  设置页的外观与主题色选择
-index.html              渲染前应用已保存的主题，避免暗色下闪白
-```
+- `index.html` 在首次绘制前读取偏好。`src/shared/theme.ts` 在 Vue 启动后接管。外观无效时跟随系统，主题色无效时使用森林绿。
+- `lingrid.themeMode.v1` 保存用户选择的 `light`、`dark` 或 `system`。`lingrid.themeAccent.v1` 保存主题色。系统切换只改变显示效果，不重写用户选择。
+- `<html>` 的 `data-theme` 只取 `light` 或 `dark`。`data-accent` 取 `forest`、`ocean`、`violet` 或 `amber`。手动指定外观期间仍记录系统变化，恢复跟随时直接使用最新状态。
+- `src/main.ts` 监听系统的减少动态效果偏好，同步 `data-reduced-motion`。该属性令共享时长归零，并关闭按钮的按压缩放。
 
-组件不写死颜色：`App.vue`、`SmapiPanel.vue` 等只使用 `var(--…)`。新增界面时同样只引用变量。
+## 样式变量
 
-## 变量
-
-语义变量按用途命名，与具体色值无关：
-
-| 变量 | 用途 |
+| 用途 | 变量或用法 |
 | --- | --- |
-| `--bg-app` `--bg-panel` `--bg-sidebar` `--bg-header` `--bg-statusbar` `--bg-input` `--bg-subtle` `--bg-hover` | 各层背景 |
-| `--text` `--text-muted` | 正文与次要文字 |
-| `--border` `--border-strong` | 分隔线与控件边框 |
-| `--accent` `--accent-hover` `--accent-contrast` `--accent-text` `--accent-soft` `--accent-soft-border` `--accent-tint` | 主题色及其派生色 |
-| `--warning` `--danger-*` `--success-*` `--notice-*` `--focus` | 状态与焦点 |
+| 页面、卡片、输入框、悬停背景 | `--bg-app`、`--bg-panel`、`--bg-input`、`--bg-hover` |
+| 正文、说明、分隔线、控件轮廓 | `--text`、`--text-muted`、`--border`、`--border-strong` |
+| 主按钮 | `--accent` 或 `--accent-hover` 搭配 `--accent-contrast` |
+| 选中项和浅色标签 | `--accent-soft` 或 `--accent-tint` 搭配 `--accent-text` |
+| 状态与键盘焦点 | `--warning`、`--danger-*`、`--success-*`、`--notice-*`、`--focus` |
+| 排版 | 用 `font: var(--type-body)` 这样的简写同时指定字重、字号、行高和字体。标题用 `--type-headline`、`--type-title-large`、`--type-title`，路径和日志用 `--type-code` |
+| 间距 | `--space-*` 的数字表示 4 px 的倍数，例如 `--space-3` 为 12 px |
+| 圆角 | `--shape-small`、`--shape-medium`、`--shape-large`、`--shape-panel`、`--shape-full` |
+| 动效 | `--duration-fast` 为 120 ms，`--duration-medium` 为 250 ms。进度用单调的 `--ease-standard`，按钮回弹用 `--ease-spatial` |
 
-模式决定中性色，主题色决定强调色。因此 `:root[data-theme='dark'][data-accent='ocean']` 这样的组合各有一组值：**亮色下的浅色调在深色背景上不可读**，暗色模式必须给更亮的 `--accent` 和更深的 `--accent-soft`。
+动画优先改变 `transform` 和 `opacity`。按实际时长播放，静止时不持续请求绘制。进度条用 `scaleX` 展示真实下载比例，避免回弹导致进度超出范围。
 
-## 行为
+## 新增主题色
 
-- 状态写在 `<html>` 的 `data-theme`（`light` / `dark`）与 `data-accent` 上，CSS 完全由这两个属性驱动。
-- 模式为「跟随系统」时监听 `prefers-color-scheme` 变化并即时切换；系统变化不需要重启。
-- 选择保存在 WebView 的 localStorage（`lingrid.themeMode.v1`、`lingrid.themeAccent.v1`），与语言、游戏目录偏好一致。
-- 读取到无效值（旧版本、手工修改）时回退到「跟随系统」与默认主题色，不会出现无样式状态。这条有单元测试覆盖。
-- `index.html` 在应用脚本之前应用一次主题；`src/shared/theme.ts` 启动后接管同一份状态。
-
-## 新增一组主题色
-
-1. 在 `themeAccents`（`src/shared/theme.ts`）中加入标识符，并补 `docs` 中的说明。
-2. 在 `src/styles.css` 中为该标识符补两组变量：亮色一组、`:root[data-theme='dark'][data-accent='…']` 一组。每组需要 `--accent`、`--accent-hover`、`--accent-contrast`、`--accent-text`、`--accent-soft`、`--accent-soft-border`、`--accent-tint`。
-3. 在设置页的色板（`SettingsPage.vue` 的 `.swatch-*`）里补一个色块，并补齐三种语言的名称。
-4. 检查对比度：按钮文字对 `--accent`、正文对 `--accent-soft` 都要可读；暗色下不要把亮色的浅色调直接搬过来。
+1. 在 `src/shared/theme.ts` 的 `themeAccents` 和 `index.html` 的首屏列表加入标识符。
+2. 在 `src/styles.css` 为新色定义亮暗两种主色。用 `:root[data-accent='…']` 选择主色、页面底色和相关色阶，再用 `:root[data-theme='dark'][data-accent='…']` 调整暗色表面与选中状态。
+3. 在 `SettingsPage.vue` 的 `.swatch-*` 引用同一主色变量，补齐三种语言的名称。
 
 ## 验证
 
-```sh
-npm test
-npm run build
-```
+`npm test` 覆盖偏好回退、运行中切换系统外观、手动模式和主题色保留。`npm run build` 检查翻译键、类型和生产构建。
 
-自动测试覆盖无效持久化值的回退（`tests/theme.test.mjs`）；`npm run build` 会做三语言键一致性与 `vue-tsc` 类型检查。
-
-2026-09-13：21 项前端测试通过，构建通过。设置页在三种模式下均使用变量，无遗留硬编码颜色（`grep -n '#[0-9a-f]' src --include='*.vue' --include='*.css'` 只应命中 `styles.css` 的调色板定义与设置页的色板样本）。
-
-**未验证**：本机没有桌面会话，实际窗口中的视觉对比度、系统主题切换的即时性、以及各主题色在真实屏幕上的观感需要人工确认。
+在设置页分别检查四种配色的亮暗外观。重点核对主按钮、悬停文字、选中项和焦点轮廓。切换系统外观及减少动态效果偏好时，当前窗口应立即响应。
