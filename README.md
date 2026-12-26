@@ -47,13 +47,17 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 ./lingrid_0.2.0_amd64.AppImage --appimage-extract-and-run
 ```
 
-### 已知问题：NVIDIA 下窗口灰屏
+### Linux 刷新率与 NVIDIA 兼容模式
 
-WebKitGTK 的 DMA-BUF 渲染器在 NVIDIA 驱动上经常分配缓冲区失败，页面已经加载但窗口只剩一块灰色。应用检测到 `/proc/driver/nvidia/version` 时会自动设置 `WEBKIT_DISABLE_DMABUF_RENDERER=1`；如果你自己设置过这个变量，应用不会覆盖。仍然异常时可以再叠加：
+在 Wayland 会话中，AppImage 默认优先使用原生 Wayland。GTK 的帧时钟慢于当前显示器时，窗口会按合成器的帧回调处理 WebKit 已提交的画面，静止时不主动刷新。动效优先使用可合成的 `transform` 和 `opacity`。JavaScript 的 `requestAnimationFrame` 仍受 WebKit 和驱动限制。缺少 Wayland 开发库时，构建会保留 GTK 默认调度。
+
+检测到 NVIDIA 驱动时，只有原生 Wayland 且 WebKitGTK 版本至少为 2.54.6 才默认保留 DMA-BUF 加速。X11、Xwayland 和旧版 WebKitGTK 继续使用防灰屏处理。应用会保留手动设置的 `WEBKIT_DISABLE_DMABUF_RENDERER`。如遇灰屏，可用兼容模式启动：
 
 ```sh
-WEBKIT_DISABLE_COMPOSITING_MODE=1 ./lingrid_0.2.0_amd64.AppImage
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./lingrid_0.2.0_amd64.AppImage
 ```
+
+若问题仍然存在，可同时设置 `WEBKIT_DISABLE_COMPOSITING_MODE=1`。
 
 ## 检查
 

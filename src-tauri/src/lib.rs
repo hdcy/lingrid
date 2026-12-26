@@ -58,17 +58,55 @@ fn startup_and_runtime_links_are_delivered_once_in_order() {
     assert!(links.take().is_empty());
 }
 
-/// Work around WebKitGTK's DMA-BUF renderer on NVIDIA.
-///
-/// With the NVIDIA driver the renderer routinely fails to allocate GBM buffers, and the
-/// window comes up uniformly grey even though the page has loaded. Falling back to the
-/// non-DMA-BUF path costs almost nothing for a 2D interface and keeps the UI visible.
-/// An explicit value from the environment always wins, so a working setup can opt back in.
+// WebKitGTK 2.54.6 sets up the GL context before the initial Wayland DMA-BUF
+// paint. Keep the NVIDIA grey-window workaround on older builds and Xwayland.
+#[cfg(wayland_frames)]
+fn nvidia_dmabuf_supported(backend: gtk::gdk::Backend, webkit: &str) -> bool {
+    backend.is_wayland()
+        && semver::Version::parse(webkit).is_ok_and(|v| v >= semver::Version::new(2, 54, 6))
+}
+
+#[cfg(wayland_frames)]
+#[test]
+fn nvidia_acceleration_requires_a_supported_wayland_backend() {
+    use gtk::gdk::Backend::{Wayland, X11};
+    assert!(!nvidia_dmabuf_supported(X11, "2.54.6"));
+    assert!(!nvidia_dmabuf_supported(Wayland, "2.54.5"));
+    assert!(!nvidia_dmabuf_supported(Wayland, ""));
+    assert!(nvidia_dmabuf_supported(Wayland, "2.54.6"));
+    assert!(nvidia_dmabuf_supported(Wayland, "2.56.0"));
+}
+
 #[cfg(target_os = "linux")]
 fn apply_linux_graphics_fallbacks() {
-    let nvidia = std::path::Path::new("/proc/driver/nvidia/version").is_file();
-    if nvidia && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    use std::env;
+
+    if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
+        return;
+    }
+    // linuxdeploy's GTK hook forces X11 even in a native Wayland session.
+    #[cfg(wayland_frames)]
+    if env::var_os("APPIMAGE").is_some()
+        && env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
+        && env::var("GDK_BACKEND").as_deref() == Ok("x11")
+    {
+        env::set_var("GDK_BACKEND", "wayland,x11");
+    }
+
+    if std::path::Path::new("/proc/driver/nvidia/version").is_file() {
+        // Check which display GTK actually opened, including a fallback to X11.
+        #[cfg(wayland_frames)]
+        if gtk::init().is_ok() {
+            use gtk::gdk::prelude::DisplayExtManual;
+            if let (Some(display), Ok(version)) =
+                (gtk::gdk::Display::default(), tauri::webview_version())
+            {
+                if nvidia_dmabuf_supported(display.backend(), &version) {
+                    return;
+                }
+            }
+        }
+        env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
 }
 
@@ -92,6 +130,17 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(wayland_frames)]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.with_webview(|webview| {
+                    use gtk::glib::object::ObjectType;
+                    extern "C" {
+                        fn lingrid_sync_webview(view: *mut std::ffi::c_void);
+                    }
+                    // SAFETY: Wry supplies a live WebKitWebView on the GTK thread.
+                    unsafe { lingrid_sync_webview(webview.inner().as_ptr().cast()) };
+                });
+            }
             let handle = app.handle().clone();
             // Links that arrive while the app is running are delivered as an event.
             app.deep_link().on_open_url(move |event| {

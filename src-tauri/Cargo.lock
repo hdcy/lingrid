@@ -2203,6 +2203,9 @@ dependencies = [
 name = "lingrid"
 version = "0.2.0"
 dependencies = [
+ "cc",
+ "gtk",
+ "pkg-config",
  "reqwest",
  "semver",
  "serde",

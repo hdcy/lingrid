@@ -121,7 +121,7 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
         aria-valuemin="0"
         aria-valuemax="100"
       >
-        <span :style="{ width: `${smapi.downloadedPercent}%` }"></span>
+        <span :style="{ transform: `scaleX(${smapi.downloadedPercent / 100})` }"></span>
       </div>
     </div>
 
@@ -175,7 +175,8 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
 .step-name { flex: 1; min-width: 0; }
 .step-detail { flex-shrink: 0; }
 .progress { margin-top: 12px; height: 6px; border-radius: 3px; background: var(--bg-subtle); overflow: hidden; }
-.progress span { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
+.progress span { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .25s ease; }
+:root[data-reduced-motion] .progress span { transition: none; }
 .confirm { margin-top: 16px; padding: 16px 18px; border: 1px solid var(--danger-border); background: var(--danger-bg); border-radius: 8px; }
 .confirm p { margin-block: 0 8px; }
 .checkbox { display: flex; align-items: center; gap: 9px; font-size: 13px; margin-block: 10px; }
