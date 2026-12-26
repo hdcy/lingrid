@@ -64,6 +64,53 @@ test('the list follows the selected game and is not fetched twice', async () => 
   assert.equal(store.mods.length, 0, 'a new selection clears the list first');
 });
 
+test('same-game scans keep visible rows and reuse only unchanged copies', async () => {
+  const store = useModsStore();
+  const list = (deps = []) => [
+    mod({ path: '/game/Mods/Group/Alpha' }),
+    mod({ path: '/game/Mods/Other/Alpha', disabledDependencies: deps }),
+    mod({ path: '/game/Mods/Group/.Alpha', enabled: false }),
+  ];
+  modsApi.list = async () => list();
+  await store.refresh('/game');
+  const [first, other, disabled] = store.mods;
+  const pending = Promise.withResolvers();
+  modsApi.list = () => pending.promise;
+  const loading = store.refresh('/game', true);
+  assert.equal(store.mods[0], first);
+  assert.equal(store.mods.length, 3);
+  assert.equal(new Set(store.mods.map(row => row.rowId)).size, 3);
+  pending.resolve(list(['Example.Mod']).reverse());
+  await loading;
+  assert.equal(store.mods[0], disabled);
+  assert.equal(store.mods[2], first);
+  assert.notEqual(store.mods[1], other);
+  assert.equal(store.mods[1].rowId, other.rowId);
+  assert.deepEqual(store.mods[1].disabledDependencies, ['Example.Mod']);
+  modsApi.list = async () => { throw { code: 'modsUnreadable' }; };
+  await store.refresh('/game', true);
+  assert.deepEqual(store.mods, []);
+  assert.equal(store.error.code, 'modsUnreadable');
+});
+
+test('a successful rename follows only the toggled copy on Windows and Linux', async () => {
+  for (const base of ['/game/Mods/', 'C:\\game\\Mods\\']) {
+    const store = useModsStore();
+    let enabled = true;
+    modsApi.list = async () => [mod({ path: base + (enabled ? 'Alpha' : '.Alpha'), enabled })];
+    modsApi.setEnabled = async (_game, _row, value) => { enabled = value; };
+    await store.refresh(base);
+    const first = store.mods[0];
+    await store.setEnabled(base, first, false);
+    assert.equal(store.mods[0].rowId, first.rowId);
+    assert.equal(store.mods[0].enabled, false);
+    store.askRemove(base, first);
+    assert.equal(store.confirmingRemove, null);
+    await store.setEnabled(base, store.mods[0], true);
+    assert.equal(store.mods[0].rowId, first.rowId);
+  }
+});
+
 test('toggling a mod uses the dot convention and reloads', async () => {
   const store = useModsStore();
   await store.refresh('/game');
@@ -106,6 +153,23 @@ test('installing asks for an archive and skips when the picker is cancelled', as
   await store.install('/game');
   assert.deepEqual(calls, [], 'cancelling the picker installs nothing');
   assert.equal(store.notice, null);
+});
+
+test('the ZIP receipt uses the actual folders and expires with the game', async () => {
+  const store = useModsStore();
+  const pending = Promise.withResolvers();
+  modsApi.install = () => pending.promise;
+  await store.refresh('/game');
+  const job = store.install('/game');
+  await setImmediate();
+  assert.equal(store.installing, true);
+  assert.deepEqual(store.installedFolders, []);
+  pending.resolve({ folders: ['Alpha', 'Beta'] });
+  await job;
+  assert.equal(store.installing, false);
+  assert.deepEqual(store.installedFolders, ['Alpha', 'Beta']);
+  await store.refresh('/other');
+  assert.deepEqual(store.installedFolders, []);
 });
 
 test('failures are surfaced with their error code', async () => {

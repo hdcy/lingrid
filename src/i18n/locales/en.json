@@ -182,6 +182,8 @@
       "emptyHint": "Try another term, or clear the field to browse the newest mods."
     },
     "mods": {
+      "installing": "Installing…",
+      "installCount": "Installed {count} folders",
       "title": "Mods",
       "description": "Manage the mods installed in the selected game directory.",
       "install": "Install from file",

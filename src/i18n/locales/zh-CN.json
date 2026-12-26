@@ -182,6 +182,8 @@
       "emptyHint": "换个关键词，或清空输入框浏览最新 Mod。"
     },
     "mods": {
+      "installing": "正在安装…",
+      "installCount": "已安装 {count} 个文件夹",
       "title": "Mod 管理",
       "description": "管理所选游戏目录中已安装的 Mod。",
       "install": "从文件安装",

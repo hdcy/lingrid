@@ -182,6 +182,8 @@
       "emptyHint": "別のキーワードを試すか、入力を消して最新の Mod を表示してください。"
     },
     "mods": {
+      "installing": "インストール中…",
+      "installCount": "{count} 個のフォルダーをインストールしました",
       "title": "Mod 管理",
       "description": "選択したゲームフォルダーにインストールされた Mod を管理します。",
       "install": "ファイルからインストール",

@@ -1,4 +1,10 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
+
+export async function openExternal(url: string) {
+  if (!isTauri()) throw { code: 'desktopRequired' } satisfies AppError;
+  await openUrl(url);
+}
 
 export interface AppError { code: string; detail?: string | null }
 

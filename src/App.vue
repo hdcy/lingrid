@@ -84,7 +84,7 @@ watch(() => route.path, async (path, from) => {
         <span class="nav-indicator" aria-hidden="true"></span>
         <RouterLink v-for="item in navigation" :key="item.name" :to="item.path" class="nav-item" :class="{ 'nav-bottom': item.bottom }" :title="t(item.label)">
           <AppIcon :name="item.icon" /><span class="nav-label">{{ t(item.label) }}</span>
-          <span v-if="item.name === 'mods' && mods.updatable.length" class="update-count"
+          <span v-if="item.name === 'mods' && mods.updatable.length" :key="mods.updatable.length" class="update-count"
             :title="t('mods.availableCount', { count: mods.updatable.length })">{{ mods.updatable.length }}</span>
         </RouterLink>
       </nav>
@@ -143,7 +143,8 @@ watch(() => route.path, async (path, from) => {
 .nav-item.router-link-exact-active { color: var(--accent-text); background: transparent; font-weight: 650; }
 .nav-item.router-link-exact-active svg { transform: scale(1.14); }
 .nav-bottom { margin-top: auto; }
-.update-count { margin-inline-start: auto; padding: 2px var(--space-2); font: var(--type-caption); border-radius: var(--shape-full); background: var(--accent); color: var(--accent-contrast); }
+.update-count { margin-inline-start: auto; padding: 2px var(--space-2); font: var(--type-caption); border-radius: var(--shape-full); background: var(--accent); color: var(--accent-contrast); animation: count-in var(--duration-medium) var(--ease-spatial); }
+@keyframes count-in { from { transform: scale(.6); opacity: 0; } }
 .sidebar-game { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-4); padding: var(--space-4) var(--space-4) 0; border-top: 1px solid var(--border); }
 .sidebar-game-copy { display: flex; flex-direction: column; min-width: 0; }
 .sidebar-game-copy span { font: var(--type-caption); color: var(--text-muted); }

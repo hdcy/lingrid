@@ -1,14 +1,25 @@
-import { computed, ref, watch } from 'vue';
+import { computed, ref, toRaw, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { normalizeError, type AppError } from '../../shared/ipc.ts';
 import { preferenceError, readPreference, writePreference } from '../../shared/preferences.ts';
 import { smapiApi } from '../smapi/api.ts';
 import { modsApi } from './api.ts';
-import type { InstalledMod, ModUpdate } from './types.ts';
+import type { InstalledMod, InstalledModsReport, ModUpdate } from './types.ts';
 
-type ModRow = InstalledMod & { update?: ModUpdate };
+export type ModRow = InstalledMod & { rowId: number; update?: ModUpdate };
 type Lookup = { mod: ModRow; copies: ModRow[] };
 const AUTO_CHECK = 'checkModUpdates.v1';
+
+function sameList(a: string[], b: string[]) {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function unchanged(previous: ModRow, row: InstalledMod) {
+  return (Object.keys(row) as (keyof InstalledMod)[]).every(key => {
+    const a = previous[key], b = row[key];
+    return a === b || (Array.isArray(a) && Array.isArray(b) && sameList(a, b));
+  });
+}
 
 // SMAPI returns a single result per ID. Separate copies may have different versions.
 function* batches(rows: ModRow[]) {
@@ -49,10 +60,12 @@ export const useModsStore = defineStore('mods', () => {
   const error = ref<AppError | null>(null);
   /** i18n key of the last successful action. */
   const notice = ref<string | null>(null);
+  const installedFolders = ref<string[]>([]);
+  const installing = ref(false);
   /** Selection already loaded, so several pages can share one lookup. */
   const loadedFor = ref<string | null>(null);
   /** Set while the user confirms deleting a mod. */
-  const confirmingRemove = ref<{ game: string; mod: InstalledMod } | null>(null);
+  const confirmingRemove = ref<{ game: string; mod: ModRow } | null>(null);
 
   const enabled = computed(() => mods.value.filter(mod => mod.enabled));
   const disabled = computed(() => mods.value.filter(mod => !mod.enabled));
@@ -66,8 +79,35 @@ export const useModsStore = defineStore('mods', () => {
     return mods.value.length ? counts : null;
   });
 
+  let nextRow = 0;
+  function reconcile(rows: InstalledMod[], toggled?: InstalledMod) {
+    const previous = new Map(mods.value.map(row => [row.path, toRaw(row)]));
+    // Only follow a rename after our own successful toggle. Never merge two
+    // copies by manifest ID or strip dots from other folders in the same group.
+    if (toggled) {
+      const old = previous.get(toggled.path);
+      if (old) {
+        const prefix = old.path.slice(0, -old.folder.length);
+        const destination = (old.enabled ? prefix + '.' : prefix.replace(/\.+$/, '')) + old.folder;
+        previous.delete(old.path);
+        previous.set(destination, old);
+      }
+    }
+    return rows.map(row => {
+      const old = previous.get(row.path);
+      previous.delete(row.path);
+      if (!old || old.uniqueId !== row.uniqueId) return { ...row, rowId: ++nextRow };
+      const keepUpdate = toggled && old.version === row.version && sameList(old.updateKeys, row.updateKeys);
+      if ((!old.update || keepUpdate) && unchanged(old, row)) return old;
+      const result: ModRow = { ...row, rowId: old.rowId };
+      if (keepUpdate && old.update) result.update = old.update;
+      return result;
+    });
+  }
+
   function reset() {
-    mods.value = [];
+    installing.value = false;
+    installedFolders.value = [];
     checking.value = false;
     updateError.value = null;
     error.value = null;
@@ -77,18 +117,22 @@ export const useModsStore = defineStore('mods', () => {
 
   // Each refresh supersedes all earlier reads, including A -> B -> A.
   let request = 0;
-  async function refresh(path: string | null, force = false) {
+  async function refresh(path: string | null, force = false, toggled?: InstalledMod) {
     if (!force && path === loadedFor.value && !error.value) return;
     const ticket = ++request;
+    if (path !== loadedFor.value || !path) mods.value = [];
     loadedFor.value = path;
     reset();
     busy.value = !!path;
     if (!path) return;
     try {
       const rows = await modsApi.list(path);
-      if (ticket === request) mods.value = rows;
+      if (ticket === request) mods.value = reconcile(rows, toggled);
     } catch (cause) {
-      if (ticket === request) error.value = normalizeError(cause);
+      if (ticket === request) {
+        mods.value = [];
+        error.value = normalizeError(cause);
+      }
     } finally {
       if (ticket === request) busy.value = false;
     }
@@ -143,38 +187,44 @@ export const useModsStore = defineStore('mods', () => {
     if (path === loadedFor.value) await refresh(path, true);
   }
 
-  async function mutate(path: string, message: string, action: () => Promise<void | false>) {
+  async function mutate(path: string, message: string, action: () => Promise<void | false | InstalledModsReport>, toggled?: InstalledMod) {
     if (busy.value || path !== loadedFor.value) return;
     const ticket = request;
     busy.value = true;
     error.value = null;
     notice.value = null;
+    installedFolders.value = [];
     cancelRemove();
     try {
-      if (await action() === false) return;
+      const result = await action();
+      if (result === false) return;
       if (ticket !== request) {
         // A later scan might have completed before this write did.
         await changed(path);
         return;
       }
-      const reload = refresh(path, true);
+      const reload = refresh(path, true, toggled);
+      if (result) installedFolders.value = result.folders;
       notice.value = message;
       await reload;
     } catch (cause) {
       if (ticket === request) error.value = normalizeError(cause);
     } finally {
-      if (ticket === request) busy.value = false;
+      if (ticket === request) {
+        installing.value = false;
+        busy.value = false;
+      }
     }
   }
 
-  async function setEnabled(path: string, mod: InstalledMod, isEnabled: boolean) {
+  async function setEnabled(path: string, mod: ModRow, isEnabled: boolean) {
     if (!mods.value.includes(mod) || mod.manifestMissing || mod.disabledByParent) return;
     const message = isEnabled ? 'mods.enabledNotice' : 'mods.disabledNotice';
-    await mutate(path, message, () => modsApi.setEnabled(path, mod, isEnabled));
+    await mutate(path, message, () => modsApi.setEnabled(path, mod, isEnabled), mod);
   }
 
-  function askRemove(path: string | null, mod: InstalledMod) {
-    if (path && path === loadedFor.value && mods.value.includes(mod)) {
+  function askRemove(path: string | null, mod: ModRow) {
+    if (!busy.value && path && path === loadedFor.value && mods.value.includes(mod)) {
       confirmingRemove.value = { game: path, mod };
     }
   }
@@ -183,7 +233,7 @@ export const useModsStore = defineStore('mods', () => {
     confirmingRemove.value = null;
   }
 
-  async function remove(path: string, mod: InstalledMod) {
+  async function remove(path: string, mod: ModRow) {
     if (confirmingRemove.value?.game !== path || confirmingRemove.value.mod !== mod
         || !mods.value.includes(mod)) return;
     await mutate(path, 'mods.removedNotice', () => modsApi.remove(path, mod));
@@ -194,12 +244,13 @@ export const useModsStore = defineStore('mods', () => {
     await mutate(path, 'mods.installedNotice', async () => {
       const archive = await modsApi.pickArchive();
       if (!archive || ticket !== request) return false;
-      await modsApi.install(path, archive);
+      installing.value = true;
+      return modsApi.install(path, archive);
     });
   }
 
   return {
-    mods, busy, error, notice, confirmingRemove, enabled, disabled,
+    mods, busy, error, notice, installing, installedFolders, confirmingRemove, enabled, disabled,
     selectGame, checkUpdates, autoCheck, checking, updateError, updateSummary, updatable,
     refresh, changed, setEnabled, askRemove, cancelRemove, remove, install,
   };
