@@ -20,7 +20,8 @@ const statusText = computed(() => {
 });
 
 const installLabel = computed(() => {
-  if (smapi.busy) return t('smapi.installing');
+  if (smapi.busyElsewhere) return t('smapi.busyElsewhere');
+  if (smapi.activity === 'install') return t('smapi.installing');
   if (smapi.outdated && smapi.release) return t('smapi.update', { version: smapi.release.version });
   return t('smapi.install');
 });
@@ -76,11 +77,11 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
     </div>
     <p class="muted small">{{ t('smapi.statusHint') }}</p>
     <div class="actions">
-      <button class="primary" :disabled="smapi.busy || !game.selectedPath" @click="run('install')">{{ installLabel }}</button>
+      <button class="primary" :disabled="smapi.busy || smapi.busyElsewhere || !game.selectedPath" @click="run('install')">{{ installLabel }}</button>
       <button :disabled="smapi.busy || smapi.checking || !game.selectedPath" @click="run('check')">
         {{ t(smapi.checking ? 'smapi.checking' : 'smapi.check') }}
       </button>
-      <button v-if="smapi.installed && !smapi.confirmingUninstall" :disabled="smapi.busy" @click="run('ask')">
+      <button v-if="smapi.installed && !smapi.confirmingUninstall" :disabled="smapi.busy || smapi.busyElsewhere" @click="run('ask')">
         {{ t('smapi.uninstall') }}
       </button>
     </div>
@@ -96,7 +97,7 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
       <p v-if="smapi.removeMods" class="warning small">{{ t('smapi.uninstallConfirm.removeModsWarning') }}</p>
       <div class="actions">
         <button class="danger" :disabled="smapi.busy" @click="run('confirm')">
-          {{ t(smapi.busy ? 'smapi.uninstalling' : 'smapi.uninstallConfirm.confirm') }}
+          {{ t(smapi.activity === 'uninstall' ? 'smapi.uninstalling' : 'smapi.uninstallConfirm.confirm') }}
         </button>
         <button :disabled="smapi.busy" @click="smapi.cancelUninstall()">{{ t('smapi.uninstallConfirm.cancel') }}</button>
       </div>

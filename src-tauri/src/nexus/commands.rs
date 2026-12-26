@@ -60,7 +60,7 @@ pub async fn install_mod_from_nxm(
             tempfile::tempdir().map_err(|e| AppError::with_detail("modInstallFailed", e))?;
         let archive = workspace.path().join("mod.zip");
         nxm::fetch(&download, &archive)?;
-        mods::install::install(&installation.path, &archive)
+        mods::install::install_nexus(&installation.path, &archive)
     })
     .await
     .map_err(|e| AppError::with_detail("modInstallFailed", e))?

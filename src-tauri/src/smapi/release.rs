@@ -82,30 +82,49 @@ pub fn cached_path(cache_dir: &Path, release: &SmapiRelease) -> PathBuf {
     cache_dir.join(name)
 }
 
-/// Download the release archive into the cache.
-///
-/// `on_progress` receives the bytes written so far and, when the server reports it, the
-/// total size. The file is written beside the target and moved into place afterwards, so
-/// an interrupted download never looks like a cached archive.
+/// Reuse only a verified cache entry. A mismatched file must not block every retry.
+pub fn verified_cache(
+    cache_dir: &Path,
+    release: &SmapiRelease,
+) -> Result<Option<PathBuf>, AppError> {
+    let cached = cached_path(cache_dir, release);
+    match verify(&cached, release.sha256.as_deref()) {
+        Ok(()) => Ok(Some(cached)),
+        Err(error) if error.code == "smapiChecksumMismatch" => {
+            fs::remove_file(&cached)
+                .map_err(|e| AppError::with_detail("smapiDownloadFailed", e))?;
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Keep the download private until verification. Any failure drops the temporary file.
 pub fn download(
     cache_dir: &Path,
     release: &SmapiRelease,
     mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<tempfile::TempPath, AppError> {
+    let failure = |e| AppError::with_detail("smapiDownloadFailed", e);
+    fs::create_dir_all(cache_dir).map_err(failure)?;
+    let partial = tempfile::NamedTempFile::new_in(cache_dir)
+        .map_err(failure)?
+        .into_temp_path();
+    stream(&release.asset_url, &partial, &mut on_progress)?;
+    Ok(partial)
+}
+
+pub fn publish(
+    cache_dir: &Path,
+    release: &SmapiRelease,
+    partial: tempfile::TempPath,
 ) -> Result<PathBuf, AppError> {
-    fs::create_dir_all(cache_dir).map_err(|e| AppError::with_detail("smapiDownloadFailed", e))?;
+    verify(&partial, release.sha256.as_deref())?;
     let target = cached_path(cache_dir, release);
-    let partial = target.with_extension("partial");
-    match stream(&release.asset_url, &partial, &mut on_progress) {
-        Ok(()) => {
-            fs::rename(&partial, &target)
-                .map_err(|e| AppError::with_detail("smapiDownloadFailed", e))?;
-            Ok(target)
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&partial);
-            Err(error)
-        }
-    }
+    partial
+        .persist(&target)
+        .map_err(|e| AppError::with_detail("smapiDownloadFailed", e))?;
+    Ok(target)
 }
 
 /// Verify an archive against the SHA-256 published by GitHub.
@@ -161,7 +180,7 @@ fn stream(
     Ok(())
 }
 
-fn hash_file(path: &Path) -> Result<String, AppError> {
+pub(super) fn hash_file(path: &Path) -> Result<String, AppError> {
     let mut file =
         fs::File::open(path).map_err(|e| AppError::with_detail("smapiArchiveUnreadable", e))?;
     let mut hasher = Sha256::new();

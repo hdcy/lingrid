@@ -13,7 +13,7 @@ export const useModsStore = defineStore('mods', () => {
   /** Selection already loaded, so several pages can share one lookup. */
   const loadedFor = ref<string | null>(null);
   /** Set while the user confirms deleting a mod. */
-  const confirmingRemove = ref<string | null>(null);
+  const confirmingRemove = ref<{ game: string; mod: InstalledMod } | null>(null);
 
   const enabled = computed(() => mods.value.filter(mod => mod.enabled));
   const disabled = computed(() => mods.value.filter(mod => !mod.enabled));
@@ -25,75 +25,87 @@ export const useModsStore = defineStore('mods', () => {
     confirmingRemove.value = null;
   }
 
-  async function load(path: string) {
-    mods.value = await modsApi.list(path);
-  }
-
-  /** Reload the list; an unchanged selection is not fetched twice. */
+  // Each refresh supersedes all earlier reads, including A -> B -> A.
+  let request = 0;
   async function refresh(path: string | null, force = false) {
-    if (!force && path === loadedFor.value) return;
+    if (!force && path === loadedFor.value && !error.value) return;
+    const ticket = ++request;
     loadedFor.value = path;
     reset();
+    busy.value = !!path;
     if (!path) return;
-    busy.value = true;
-    try { await load(path); }
-    catch (cause) { error.value = normalizeError(cause); }
-    finally { busy.value = false; }
+    try {
+      const rows = await modsApi.list(path);
+      if (ticket === request) mods.value = rows;
+    } catch (cause) {
+      if (ticket === request) error.value = normalizeError(cause);
+    } finally {
+      if (ticket === request) busy.value = false;
+    }
   }
 
-  async function setEnabled(path: string, folder: string, isEnabled: boolean) {
-    if (busy.value) return;
+  /** Nexus and SMAPI can change a list cached in another page. */
+  async function changed(path: string) {
+    if (path === loadedFor.value) await refresh(path, true);
+  }
+
+  async function mutate(path: string, message: string, action: () => Promise<void | false>) {
+    if (busy.value || path !== loadedFor.value) return;
+    const ticket = request;
     busy.value = true;
     error.value = null;
     notice.value = null;
+    cancelRemove();
     try {
-      await modsApi.setEnabled(path, folder, isEnabled);
-      notice.value = isEnabled ? 'mods.enabledNotice' : 'mods.disabledNotice';
-      await load(path);
-    } catch (cause) { error.value = normalizeError(cause); }
-    finally { busy.value = false; }
+      if (await action() === false) return;
+      if (ticket !== request) {
+        // A later scan might have completed before this write did.
+        await changed(path);
+        return;
+      }
+      const reload = refresh(path, true);
+      notice.value = message;
+      await reload;
+    } catch (cause) {
+      if (ticket === request) error.value = normalizeError(cause);
+    } finally {
+      if (ticket === request) busy.value = false;
+    }
   }
 
-  function askRemove(folder: string) {
-    confirmingRemove.value = folder;
+  async function setEnabled(path: string, mod: InstalledMod, isEnabled: boolean) {
+    if (!mods.value.includes(mod) || mod.manifestMissing || mod.disabledByParent) return;
+    const message = isEnabled ? 'mods.enabledNotice' : 'mods.disabledNotice';
+    await mutate(path, message, () => modsApi.setEnabled(path, mod, isEnabled));
+  }
+
+  function askRemove(path: string | null, mod: InstalledMod) {
+    if (path && path === loadedFor.value && mods.value.includes(mod)) {
+      confirmingRemove.value = { game: path, mod };
+    }
   }
 
   function cancelRemove() {
     confirmingRemove.value = null;
   }
 
-  async function remove(path: string, folder: string) {
-    if (busy.value) return;
-    busy.value = true;
-    error.value = null;
-    notice.value = null;
-    try {
-      await modsApi.remove(path, folder);
-      confirmingRemove.value = null;
-      notice.value = 'mods.removedNotice';
-      await load(path);
-    } catch (cause) { error.value = normalizeError(cause); }
-    finally { busy.value = false; }
+  async function remove(path: string, mod: InstalledMod) {
+    if (confirmingRemove.value?.game !== path || confirmingRemove.value.mod !== mod
+        || !mods.value.includes(mod)) return;
+    await mutate(path, 'mods.removedNotice', () => modsApi.remove(path, mod));
   }
 
-  /** Ask for an archive and install everything inside it. */
   async function install(path: string) {
-    if (busy.value) return;
-    busy.value = true;
-    error.value = null;
-    notice.value = null;
-    try {
+    const ticket = request;
+    await mutate(path, 'mods.installedNotice', async () => {
       const archive = await modsApi.pickArchive();
-      if (!archive) return;
+      if (!archive || ticket !== request) return false;
       await modsApi.install(path, archive);
-      notice.value = 'mods.installedNotice';
-      await load(path);
-    } catch (cause) { error.value = normalizeError(cause); }
-    finally { busy.value = false; }
+    });
   }
 
   return {
     mods, busy, error, notice, confirmingRemove, enabled, disabled,
-    refresh, setEnabled, askRemove, cancelRemove, remove, install,
+    refresh, changed, setEnabled, askRemove, cancelRemove, remove, install,
   };
 });

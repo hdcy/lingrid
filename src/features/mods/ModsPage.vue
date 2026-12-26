@@ -25,12 +25,17 @@ function install() {
 
 function toggle(mod: InstalledMod) {
   const path = game.selectedPath;
-  if (path) void mods.setEnabled(path, mod.folder, !mod.enabled);
+  if (path) void mods.setEnabled(path, mod, !mod.enabled);
 }
 
 function confirmRemove(mod: InstalledMod) {
   const path = game.selectedPath;
-  if (path) void mods.remove(path, mod.folder);
+  if (path) void mods.remove(path, mod);
+}
+
+/** Keep a long dependency list from stretching the card header. */
+function dependencyLabel(ids: string[]): string {
+  return ids.length <= 2 ? ids.join(', ') : `${ids.slice(0, 2).join(', ')} +${ids.length - 2}`;
 }
 
 function openNexus(mod: InstalledMod) {
@@ -65,33 +70,45 @@ function openNexus(mod: InstalledMod) {
     <div v-if="mods.notice" class="notice success" role="status">{{ t(mods.notice) }}</div>
 
     <section v-if="mods.mods.length" aria-live="polite">
-      <article v-for="mod in mods.mods" :key="mod.folder" class="panel mod-card" :class="{ 'mod-disabled': !mod.enabled }">
+      <article v-for="mod in mods.mods" :key="mod.path" class="panel mod-card" :class="{ 'mod-disabled': !mod.enabled }">
         <div class="mod-head">
           <h2 class="mod-name">{{ mod.name }}</h2>
           <span v-if="mod.version" class="badge">{{ mod.version }}</span>
           <span v-if="!mod.enabled" class="badge badge-off">{{ t('mods.disabled') }}</span>
+          <span v-if="mod.duplicateId" class="badge badge-warn">{{ t('mods.duplicateId', { id: mod.uniqueId }) }}</span>
           <span v-if="mod.manifestMissing" class="badge">{{ t('mods.noManifest') }}</span>
+          <span
+            v-if="mod.missingDependencies.length"
+            class="badge badge-warn"
+            :title="mod.missingDependencies.join(', ')"
+          >{{ t('mods.missingDependency', { ids: dependencyLabel(mod.missingDependencies) }) }}</span>
+          <span
+            v-if="mod.disabledDependencies.length"
+            class="badge badge-warn"
+            :title="mod.disabledDependencies.join(', ')"
+          >{{ t('mods.disabledDependency', { ids: dependencyLabel(mod.disabledDependencies) }) }}</span>
         </div>
         <p v-if="mod.author" class="muted small">{{ t('mods.by', { author: mod.author }) }}</p>
         <p v-if="mod.description" class="small">{{ mod.description }}</p>
-        <p class="game-path" dir="ltr">{{ mod.folder }}</p>
+        <p class="game-path" dir="ltr">{{ mod.path }}</p>
 
         <div class="mod-actions">
-          <button :disabled="mods.busy" @click="toggle(mod)">
+          <span v-if="mod.disabledByParent" class="muted small">{{ t('mods.parentDisabled') }}</span>
+          <button v-else-if="!mod.manifestMissing" :disabled="mods.busy" @click="toggle(mod)">
             {{ t(mod.enabled ? 'mods.disable' : 'mods.enable') }}
           </button>
           <button v-if="mod.nexusId" :disabled="mods.busy" @click="openNexus(mod)">{{ t('mods.openNexus') }}</button>
           <button
-            v-if="mods.confirmingRemove !== mod.folder"
+            v-if="mods.confirmingRemove?.mod !== mod"
             class="danger"
             :disabled="mods.busy"
-            @click="mods.askRemove(mod.folder)"
+            @click="mods.askRemove(game.selectedPath, mod)"
           >
             {{ t('mods.remove') }}
           </button>
         </div>
 
-        <div v-if="mods.confirmingRemove === mod.folder" class="confirm">
+        <div v-if="mods.confirmingRemove?.mod === mod" class="confirm">
           <p><strong>{{ t('mods.removeConfirm', { name: mod.name }) }}</strong></p>
           <p class="warning small">{{ t('mods.removeWarning') }}</p>
           <div class="actions">
@@ -114,6 +131,7 @@ function openNexus(mod: InstalledMod) {
 .mod-name { font-size: 15px; margin: 0; }
 .mod-disabled .mod-name { color: var(--text-muted); }
 .badge-off { background: var(--bg-subtle); color: var(--text-muted); }
+.badge-warn { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
 .mod-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .confirm { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--danger-border); background: var(--danger-bg); border-radius: 8px; }
 .confirm p { margin-block: 0 8px; }

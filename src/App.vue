@@ -17,10 +17,8 @@ const pageTitle = computed(() => t(navigation.find(item => item.name === route.n
 const status = computed(() => game.busy ? 'scanning' : game.error || game.selectionNotice ? 'shell.attention' : game.selected ? 'shell.selected' : 'shell.noSelection');
 
 onMounted(() => { void game.scan(); });
-// A link clicked in the browser reaches the app as an event; install it into the
-// selected game, which may finish loading after the link arrives.
+// The store queues links until a game is selected and the current job finishes.
 void nexus.ensureListening();
-watch(() => nexus.incoming, () => { void nexus.acceptIncoming(game.selectedPath); });
 watchEffect(() => { document.title = `${pageTitle.value} · Lingrid`; });
 watch(() => route.path, async () => {
   await nextTick();

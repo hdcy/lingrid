@@ -1,8 +1,7 @@
 use super::{
     archive, install, logs,
     model::{
-        InstallReport, SmapiInstallOutcome, SmapiRelease, SmapiStatus, SmapiUninstallReport,
-        UninstallOptions,
+        SmapiInstallOutcome, SmapiRelease, SmapiStatus, SmapiUninstallReport, UninstallOptions,
     },
     progress, records, release,
 };
@@ -41,6 +40,7 @@ fn payload_variant(runtime: GameRuntime) -> &'static str {
 #[tauri::command]
 pub async fn smapi_status(app: AppHandle, path: String) -> Result<SmapiStatus, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = crate::game_files();
         let installation = validation::validate(Path::new(&path), GameSource::Manual)?;
         let mut status = install::detect(&installation.path, installation.runtime)?;
         // A manual install has no recorded version; only our own installs are versioned.
@@ -87,24 +87,28 @@ pub async fn install_smapi(app: AppHandle, path: String) -> Result<SmapiInstallO
         let latest = reporter.run(progress::Step::Release, release::fetch_latest)?;
 
         let cache = cache_dir(&app)?;
-        let cached = release::cached_path(&cache, &latest);
-        let archive_path = if cached.is_file() {
-            // A cached archive is still verified: it may have been truncated or edited.
-            reporter.skipped(progress::Step::Download, "cached");
+        if latest.sha256.is_none() {
+            return Err(AppError::new("smapiDigestMissing"));
+        }
+        let cached = if release::cached_path(&cache, &latest).is_file() {
             reporter.run(progress::Step::Verify, || {
-                release::verify(&cached, latest.sha256.as_deref())
-            })?;
-            cached
+                release::verified_cache(&cache, &latest)
+            })?
         } else {
-            let path = reporter.run(progress::Step::Download, || {
+            None
+        };
+        let archive_path = if let Some(path) = cached {
+            reporter.skipped(progress::Step::Download, "cached");
+            path
+        } else {
+            let partial = reporter.run(progress::Step::Download, || {
                 release::download(&cache, &latest, |downloaded, total| {
                     reporter.downloading(downloaded, total);
                 })
             })?;
             reporter.run(progress::Step::Verify, || {
-                release::verify(&path, latest.sha256.as_deref())
-            })?;
-            path
+                release::publish(&cache, &latest, partial)
+            })?
         };
 
         let workspace =
@@ -118,16 +122,18 @@ pub async fn install_smapi(app: AppHandle, path: String) -> Result<SmapiInstallO
             archive::extract_bytes(&payload, &bundle)
         })?;
 
-        let InstallReport { outcome, created } = reporter.run(progress::Step::Install, || {
-            install::install(&installation.path, &bundle, runtime, &latest.version)
-        })?;
-        records::remember(
-            &record_path(&app)?,
-            &installation.path,
-            &latest.version,
-            created,
-        )?;
-        Ok(outcome)
+        let record = record_path(&app)?;
+        reporter.run(progress::Step::Install, || {
+            let _guard = crate::game_files();
+            install::install(
+                &installation.path,
+                &bundle,
+                runtime,
+                &latest.version,
+                Some(&record),
+            )
+            .map(|report| report.outcome)
+        })
     })
     .await
     .map_err(|e| AppError::with_detail("smapiInstallFailed", e))?
@@ -143,11 +149,12 @@ pub async fn uninstall_smapi(
 ) -> Result<SmapiUninstallReport, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let reporter = progress::Reporter::new(&app);
+        let _guard = crate::game_files();
         let installation = validation::validate(Path::new(&path), GameSource::Manual)?;
         let record = record_path(&app)?;
         let options = UninstallOptions {
             remove_mods,
-            created: records::created_of(&record, &installation.path),
+            created: records::created_of(&record, &installation.path)?,
         };
         let report = reporter.run(progress::Step::Uninstall, || {
             install::uninstall(&installation.path, installation.runtime, &options)

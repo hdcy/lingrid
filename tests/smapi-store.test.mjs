@@ -1,6 +1,9 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPinia, setActivePinia } from 'pinia';
+import { useGameStore } from '../src/features/game/store.ts';
+import { useModsStore } from '../src/features/mods/store.ts';
+import { modsApi } from '../src/features/mods/api.ts';
 import { smapiApi } from '../src/features/smapi/api.ts';
 import { useSmapiStore } from '../src/features/smapi/store.ts';
 import { decodeOutcome, decodeRelease, decodeStatus } from '../src/features/smapi/types.ts';
@@ -54,6 +57,9 @@ test('uninstalling clears the installed state', async () => {
   await store.refresh('/game');
 
   await store.uninstall('/game');
+  assert.equal(installed, true, 'unconfirmed uninstalls are ignored');
+  store.askUninstall();
+  await store.uninstall('/game');
 
   assert.equal(store.installed, false);
   assert.equal(store.notice, 'smapi.uninstalledNotice');
@@ -63,7 +69,7 @@ test('uninstalling clears the installed state', async () => {
 test('a failed install reports a localized error and recovers', async () => {
   smapiApi.install = async () => { throw { code: 'smapiChecksumMismatch', detail: 'fixture' }; };
   const store = useSmapiStore();
-
+  await store.refresh('/game');
   await store.install('/game');
 
   assert.equal(store.error.code, 'smapiChecksumMismatch');
@@ -130,6 +136,7 @@ test('busy guard prevents overlapping installs', async () => {
     return new Promise(resolve => { finish = () => resolve({ version: '4.5.2', executable: '/game/StardewModdingAPI', launcherReplaced: true }); });
   };
   const store = useSmapiStore();
+  await store.refresh('/game');
   const pending = store.install('/game');
   await store.install('/game');
   assert.equal(installs, 1);
@@ -151,4 +158,78 @@ test('IPC rejects incompatible SMAPI payloads', () => {
   const outcome = { version: '4.5.2', executable: '/game/StardewModdingAPI', launcherReplaced: true };
   assert.deepEqual(decodeOutcome(outcome), outcome);
   assert.throws(() => decodeOutcome({ ...outcome, launcherReplaced: 'yes' }));
+});
+
+test('an install finishing for A cannot change B’s SMAPI status', async () => {
+  const store = useSmapiStore();
+  const game = useGameStore();
+  game.installations = [{ path: '/A', smapiPath: null }, { path: '/B', smapiPath: null }];
+  const saved = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let installed = false;
+  smapiApi.status = async path => (path === '/A' && installed)
+    ? { installed: true, version: '4.0.0', executable: '/A/StardewModdingAPI' }
+    : { installed: false, version: null, executable: null };
+  smapiApi.install = async () => {
+    started.resolve();
+    await saved.promise;
+    installed = true;
+    return { version: '4.0.0', executable: '/A/StardewModdingAPI', launcherReplaced: true };
+  };
+  await store.refresh('/A');
+  const install = store.install('/A');
+  await started.promise;
+  assert.equal(store.activity, 'install');
+  await store.refresh('/B');
+  assert.equal(store.activity, null);
+  assert.equal(store.busy, false);
+  assert.equal(store.busyElsewhere, true);
+  saved.resolve();
+  await install;
+  assert.equal(store.installed, false, 'B has no SMAPI installation');
+  assert.equal(store.busyElsewhere, false);
+  assert.equal(store.notice, null);
+  assert.equal(store.outcome, null);
+  assert.equal(game.installations[0].smapiPath, '/A/StardewModdingAPI');
+  assert.equal(game.installations[1].smapiPath, null);
+});
+
+test('a late status lookup cannot clear the next lookup or revive a cleared selection', async () => {
+  const store = useSmapiStore();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  smapiApi.status = path => path === '/A' ? first.promise : second.promise;
+  const a = store.refresh('/A');
+  const b = store.refresh('/B');
+  first.reject({ code: 'lateError' });
+  await a;
+  assert.equal(store.error, null);
+  assert.equal(store.busy, true);
+  await store.refresh(null);
+  second.resolve(status(true));
+  await b;
+  assert.equal(store.status, null);
+  assert.equal(store.busy, false);
+});
+
+test('install and uninstall refresh the selected mod list and cancel outdated confirmations', async () => {
+  const store = useSmapiStore();
+  const mods = useModsStore();
+  let folders = ['Alpha'];
+  modsApi.list = async () => folders.map(folder => ({ folder }));
+  await store.refresh('/game');
+  await mods.refresh('/game');
+  mods.askRemove('/game', mods.mods[0]);
+  folders.push('SaveBackup');
+  await store.install('/game');
+  assert.equal(mods.confirmingRemove, null);
+  assert.equal(mods.mods.length, 2);
+  smapiApi.uninstall = async (_path, removeMods) => {
+    if (removeMods) folders = [];
+    return { removed: 1, modsRemoved: 2, launcherRestored: true };
+  };
+  store.askUninstall();
+  store.removeMods = true;
+  await store.uninstall('/game');
+  assert.deepEqual(mods.mods, []);
 });

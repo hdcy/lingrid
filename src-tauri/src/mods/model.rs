@@ -10,7 +10,10 @@ use std::path::PathBuf;
 pub struct InstalledMod {
     /// Folder name without the leading dot used for disabling.
     pub folder: String,
+    /// Exact mod root, including any grouping folders and disabling dots.
     pub path: PathBuf,
+    /// A child cannot be enabled by renaming it while its parent is disabled.
+    pub disabled_by_parent: bool,
     /// Whether SMAPI will load it.
     pub enabled: bool,
     /// Manifest fields; empty strings when the folder has no readable manifest.
@@ -18,10 +21,17 @@ pub struct InstalledMod {
     pub author: String,
     pub version: String,
     pub unique_id: Option<String>,
+    /// Another enabled copy declares the same ID.
+    pub duplicate_id: bool,
     pub description: Option<String>,
     /// Nexus mod id taken from the manifest's update keys, when it declares one.
     pub nexus_id: Option<u64>,
-    /// True for content packs, XNB mods and anything else without a readable manifest.
+    /// Required dependencies (`UniqueID`s) that are not installed at all.
+    pub missing_dependencies: Vec<String>,
+    /// Required dependencies that are installed but currently disabled, and therefore
+    /// will not be loaded by SMAPI either.
+    pub disabled_dependencies: Vec<String>,
+    /// True for folders without a readable manifest.
     pub manifest_missing: bool,
 }
 

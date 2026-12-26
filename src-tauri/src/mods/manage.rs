@@ -1,65 +1,59 @@
+use super::{model::InstalledMod, scan};
 use crate::error::AppError;
 use std::{
     fs,
     path::{Component, Path},
 };
 
-/// Enable or disable a mod by renaming its folder.
-///
-/// SMAPI ignores folders whose name starts with a dot, so that is the switch. `folder`
-/// is accepted with or without the dot. Returns the folder name that is now in use.
-pub fn set_enabled(mods_dir: &Path, folder: &str, enabled: bool) -> Result<String, AppError> {
-    let folder = folder.trim_start_matches('.');
-    if !is_simple_name(folder) {
-        return Err(AppError::with_detail("modFolderInvalid", folder));
+/// Only act on an exact row from a fresh scan of this game. A display name is ambiguous
+/// for disabled copies and grouped mods, and a replaced mod may have a different ID.
+fn selected(game: &Path, path: &Path, unique_id: Option<&str>) -> Result<InstalledMod, AppError> {
+    let root = game.join("Mods");
+    if !path.strip_prefix(&root).is_ok_and(|relative| {
+        !relative.as_os_str().is_empty()
+            && relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+    }) {
+        return Err(AppError::new("modFolderInvalid"));
     }
-    let active = mods_dir.join(folder);
-    let disabled = mods_dir.join(format!(".{folder}"));
-    let (from, to) = if enabled {
-        (&disabled, &active)
-    } else {
-        (&active, &disabled)
-    };
-    if !from.is_dir() {
-        return Err(AppError::with_detail(
-            "modNotFound",
-            from.to_string_lossy().into_owned(),
-        ));
-    }
-    // Never clobber whatever already sits at the target name.
-    if to.exists() {
-        return Err(AppError::with_detail(
-            "modFolderTaken",
-            to.to_string_lossy().into_owned(),
-        ));
-    }
-    fs::rename(from, to).map_err(|e| AppError::with_detail("modRenameFailed", e))?;
-    Ok(folder.to_owned())
+    scan::scan(game)?
+        .into_iter()
+        .find(|item| {
+            item.path.as_os_str() == path.as_os_str() && item.unique_id.as_deref() == unique_id
+        })
+        .ok_or_else(|| AppError::new("modNotFound"))
 }
 
-/// Delete a mod folder, active or disabled.
-pub fn remove(mods_dir: &Path, folder: &str) -> Result<(), AppError> {
-    let folder = folder.trim_start_matches('.');
-    if !is_simple_name(folder) {
-        return Err(AppError::with_detail("modFolderInvalid", folder));
+/// Only rename the selected leaf. Renaming a disabled parent could enable its siblings.
+pub fn set_enabled(
+    game: &Path,
+    path: &Path,
+    unique_id: Option<&str>,
+    enabled: bool,
+) -> Result<(), AppError> {
+    let item = selected(game, path, unique_id)?;
+    if item.manifest_missing || item.disabled_by_parent || item.enabled == enabled {
+        return Err(AppError::new("modFolderInvalid"));
     }
-    let active = mods_dir.join(folder);
-    let disabled = mods_dir.join(format!(".{folder}"));
-    let target = if active.is_dir() {
-        active
-    } else if disabled.is_dir() {
-        disabled
+    let name = if enabled {
+        item.folder
     } else {
-        return Err(AppError::with_detail("modNotFound", folder));
+        format!(".{}", item.folder)
     };
-    fs::remove_dir_all(&target).map_err(|e| AppError::with_detail("modRemoveFailed", e))
+    if scan::ignored(&name) {
+        return Err(AppError::new("modFolderInvalid"));
+    }
+    let destination = item.path.with_file_name(&name);
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return Err(AppError::with_detail("modFolderTaken", name)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(AppError::with_detail("modRenameFailed", e)),
+    }
+    fs::rename(item.path, destination).map_err(|e| AppError::with_detail("modRenameFailed", e))
 }
 
-/// Reject anything that could reach outside the `Mods` folder.
-fn is_simple_name(folder: &str) -> bool {
-    if folder.is_empty() || folder == "." || folder == ".." {
-        return false;
-    }
-    let mut parts = Path::new(folder).components();
-    matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none()
+pub fn remove(game: &Path, path: &Path, unique_id: Option<&str>) -> Result<(), AppError> {
+    let item = selected(game, path, unique_id)?;
+    fs::remove_dir_all(item.path).map_err(|e| AppError::with_detail("modRemoveFailed", e))
 }

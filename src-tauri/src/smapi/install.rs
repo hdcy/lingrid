@@ -3,6 +3,7 @@ use super::{
     model::{
         InstallReport, SmapiInstallOutcome, SmapiStatus, SmapiUninstallReport, UninstallOptions,
     },
+    records,
 };
 use crate::{
     error::AppError,
@@ -14,7 +15,7 @@ use crate::{
 use std::{
     collections::BTreeSet,
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 /// Bundled mods the official installer is willing to ship with SMAPI.
@@ -81,6 +82,7 @@ pub fn install(
     bundle_dir: &Path,
     runtime: GameRuntime,
     version: &str,
+    record: Option<&Path>,
 ) -> Result<InstallReport, AppError> {
     let game_dir =
         fs::canonicalize(game_dir).map_err(|e| AppError::with_detail("directoryUnreadable", e))?;
@@ -96,9 +98,18 @@ pub fn install(
     }
 
     let unix = runtime == GameRuntime::Linux;
-    let entries = archive::bundle_entries(bundle_dir)?;
+    check_mods_root(&game_dir)?;
+    let mut entries = archive::bundle_entries(bundle_dir)?;
+    // Steam may already supply this file. A user may have edited it since our last install.
+    if existing_file(&game_dir.join("steam_appid.txt"))? {
+        entries.retain(|name| name != Path::new("steam_appid.txt"));
+    }
     for name in &entries {
-        if !archive::is_simple_name(name) {
+        if !archive::is_simple_name(name)
+            || [LAUNCHER, LAUNCHER_BACKUP, MODS]
+                .iter()
+                .any(|reserved| name.to_string_lossy().eq_ignore_ascii_case(reserved))
+        {
             return Err(AppError::with_detail(
                 "smapiArchiveInvalid",
                 format!("unexpected bundle entry {}", name.display()),
@@ -106,7 +117,37 @@ pub fn install(
         }
     }
     let bundled_mods = bundled_mod_dirs(bundle_dir)?;
-    let user_config = fs::read(game_dir.join(USER_CONFIG)).ok();
+    for name in &bundled_mods {
+        let dest = game_dir.join(MODS).join(name);
+        match fs::symlink_metadata(&dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(install_error(e)),
+            Ok(meta)
+                if meta.is_dir()
+                    && mod_id(&dest).is_some_and(|id| {
+                        mod_id(&bundle_dir.join(MODS).join(name))
+                            .is_some_and(|expected| id.eq_ignore_ascii_case(&expected))
+                    }) => {}
+            Ok(_) => return Err(AppError::with_detail("smapiModConflict", dest.display())),
+        }
+    }
+    // Do not follow a relocated configuration into another directory during upgrade.
+    let internal = game_dir.join("smapi-internal");
+    if internal
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_symlink())
+    {
+        return Err(AppError::with_detail(
+            "smapiInstallFailed",
+            internal.display(),
+        ));
+    }
+    let settings = game_dir.join(USER_CONFIG);
+    let user_config = if existing_file(&settings)? {
+        Some(fs::read(&settings).map_err(install_error)?)
+    } else {
+        None
+    };
 
     // Everything the install can touch is backed up first so a failure can be undone.
     let mut targets: BTreeSet<PathBuf> = BTreeSet::new();
@@ -123,72 +164,117 @@ pub fn install(
     for name in &bundled_mods {
         targets.insert(game_dir.join(MODS).join(name));
     }
-    // The launcher pair is replaced and restored by `replace_launcher`/`restore_launcher`,
-    // so it is deliberately not part of the generic backup.
+    // On upgrades keep the actual previous launcher script in the transaction too.
+    // On first install replace_launcher moves the game launcher to its permanent backup.
+    let upgrading = unix && existing_file(&game_dir.join(LAUNCHER_BACKUP))?;
+    if unix && !existing_file(&game_dir.join(LAUNCHER))? {
+        return Err(AppError::with_detail("smapiGameFilesMissing", LAUNCHER));
+    }
+    if upgrading {
+        targets.insert(game_dir.join(LAUNCHER));
+    }
     let targets: Vec<PathBuf> = targets.into_iter().collect();
-    // The Mods folder holds user mods: track only whether it existed, never its contents.
     let mods_existed = game_dir.join(MODS).is_dir();
-    let created: Vec<String> = targets
-        .iter()
-        .filter(|path| !path.exists())
-        .filter_map(|path| path.strip_prefix(&game_dir).ok())
-        .filter(|relative| !matches!(relative.to_str(), Some(LAUNCHER) | Some(LAUNCHER_BACKUP)))
-        .map(|relative| relative.to_string_lossy().into_owned())
-        .collect();
-
-    // Whether SMAPI was already installed: in that case the launcher already points at
-    // SMAPI and a rollback must keep it that way instead of restoring the game launcher.
-    let launcher_backup_existed = unix && game_dir.join(LAUNCHER_BACKUP).is_file();
     let backup = Backup::create(&game_dir, &targets)?;
-    let mut launcher_touched = false;
-    let result = apply(
-        &game_dir,
-        bundle_dir,
-        &entries,
-        &bundled_mods,
-        unix,
-        user_config,
-        &mut launcher_touched,
-    );
-    match result {
-        Ok(()) => {
-            backup.discard();
-            Ok(InstallReport {
-                outcome: SmapiInstallOutcome {
-                    version: version.to_owned(),
-                    executable: game_dir.join(executable_name(runtime)),
-                    launcher_replaced: unix,
-                },
-                created,
+    let result = (|| {
+        apply(
+            &game_dir,
+            bundle_dir,
+            &entries,
+            &bundled_mods,
+            unix,
+            user_config,
+        )?;
+        // Managed files and bundled mods already have dedicated uninstall rules.
+        let created = backup
+            .entries
+            .iter()
+            .filter_map(|(target, kind)| {
+                let relative = target.strip_prefix(&game_dir).ok()?;
+                let name = relative.to_str()?;
+                (matches!(kind, BackupKind::Missing)
+                    && target.exists()
+                    && !relative.starts_with(MODS)
+                    && !MANAGED_FILES.contains(&name)
+                    && !MANAGED_DIRS.contains(&name))
+                .then(|| name.to_owned())
             })
+            .collect();
+        let report = InstallReport {
+            outcome: SmapiInstallOutcome {
+                version: version.to_owned(),
+                executable: game_dir.join(executable_name(runtime)),
+                launcher_replaced: unix,
+            },
+            created,
+        };
+        if let Some(record) = record {
+            records::remember(record, &game_dir, version, &report.created)?;
+        }
+        Ok(report)
+    })();
+    match result {
+        Ok(report) => {
+            backup.discard();
+            Ok(report)
         }
         Err(error) => {
-            // Put the launcher back first: the backup below never contains it.
-            if launcher_touched {
-                let _ = rollback_launcher(&game_dir, launcher_backup_existed);
-            }
-            match backup.rollback() {
-                Ok(()) => {
-                    if !mods_existed {
-                        let _ = fs::remove_dir(game_dir.join(MODS));
-                    }
-                    Err(error)
-                }
-                Err(rollback) => Err(AppError::with_detail(
-                    error.code,
+            let launcher_error = if unix && !upgrading {
+                restore_launcher(&game_dir).err().map(|err| {
                     format!(
-                        "{} (rollback incomplete: {})",
-                        detail_of(&error),
-                        detail_of(&rollback)
+                        "{}: {}",
+                        game_dir.join(LAUNCHER_BACKUP).display(),
+                        err.detail.unwrap_or_default()
+                    )
+                })
+            } else {
+                None
+            };
+            let rollback_error = backup.rollback().err().and_then(|err| err.detail);
+            if !mods_existed {
+                let _ = fs::remove_dir(game_dir.join(MODS));
+            }
+            let failures: Vec<_> = [launcher_error, rollback_error]
+                .into_iter()
+                .flatten()
+                .collect();
+            if failures.is_empty() {
+                Err(error)
+            } else {
+                Err(AppError::with_detail(
+                    "smapiRollbackIncomplete",
+                    format!(
+                        "{} ({})\n{}",
+                        error.code,
+                        error.detail.unwrap_or_default(),
+                        failures.join("\n")
                     ),
-                )),
+                ))
             }
         }
     }
 }
 
-fn detail_of(error: &AppError) -> String {
-    error.detail.clone().unwrap_or_default()
+fn install_error(error: std::io::Error) -> AppError {
+    AppError::with_detail("smapiInstallFailed", error)
+}
+
+/// Only genuine absence is optional. Never overwrite an unexpected directory or link.
+fn existing_file(path: &Path) -> Result<bool, AppError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(AppError::with_detail("smapiInstallFailed", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(install_error(e)),
+    }
+}
+
+fn check_mods_root(game_dir: &Path) -> Result<(), AppError> {
+    match fs::symlink_metadata(game_dir.join(MODS)) {
+        Ok(m) if m.is_dir() => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(AppError::new("modsUnreadable")),
+    }
 }
 
 /// Remove SMAPI from the game directory, restoring the original launcher on Linux.
@@ -207,7 +293,8 @@ pub fn uninstall(
         return Err(AppError::new("smapiNotInstalled"));
     }
 
-    let launcher_restored = restore_launcher(&game_dir)?;
+    check_mods_root(&game_dir)?;
+    let launcher_restored = runtime == GameRuntime::Linux && restore_launcher(&game_dir)?;
     let mut removed: u32 = 0;
     for name in MANAGED_FILES {
         removed += u32::from(remove_path(&game_dir.join(name))?);
@@ -223,7 +310,7 @@ pub fn uninstall(
     // Paths that exist only because of the install, such as a `steam_appid.txt` the game
     // did not ship itself.
     for relative in &options.created {
-        if is_safe_relative(relative) {
+        if archive::is_simple_name(Path::new(relative)) {
             removed += u32::from(remove_created(&game_dir, relative)?);
         }
     }
@@ -247,27 +334,15 @@ fn apply(
     bundled_mods: &[String],
     unix: bool,
     user_config: Option<Vec<u8>>,
-    launcher_touched: &mut bool,
 ) -> Result<(), AppError> {
-    // Start from a clean slate so upgrades never leave files from an older SMAPI behind.
-    for name in MANAGED_FILES {
-        remove_path(&game_dir.join(name))?;
-    }
-    for name in MANAGED_DIRS {
-        remove_path(&game_dir.join(name))?;
-    }
-
+    // Backup::create has already moved the old files out of the way.
     for name in entries {
         let source = bundle_dir.join(name);
         let dest = game_dir.join(name);
-        remove_path(&dest)?;
         copy_entry(&source, &dest)?;
     }
 
     if unix {
-        // Flagged before the replacement starts, so a failure half-way through still makes
-        // the caller restore the original launcher.
-        *launcher_touched = true;
         replace_launcher(game_dir)?;
     }
 
@@ -288,7 +363,6 @@ fn apply(
         .map_err(|e| AppError::with_detail("smapiInstallFailed", e))?;
     for name in bundled_mods {
         let dest = game_dir.join(MODS).join(name);
-        remove_path(&dest)?;
         copy_entry(&bundle_dir.join(MODS).join(name), &dest)?;
     }
     Ok(())
@@ -305,14 +379,9 @@ fn replace_launcher(game_dir: &Path) -> Result<(), AppError> {
             format!("missing {LAUNCHER_SCRIPT}"),
         ));
     }
-    if launcher.exists() {
-        if backup.exists() {
-            // Already installed before; the existing backup stays authoritative.
-            remove_path(&launcher)?;
-        } else {
-            fs::rename(&launcher, &backup)
-                .map_err(|e| AppError::with_detail("smapiInstallFailed", e))?;
-        }
+    // On an upgrade the previous script has already moved into the transaction.
+    if !existing_file(&backup)? {
+        fs::rename(&launcher, &backup).map_err(install_error)?;
     }
     fs::rename(&script, &launcher).map_err(|e| AppError::with_detail("smapiInstallFailed", e))?;
     #[cfg(unix)]
@@ -328,34 +397,11 @@ fn replace_launcher(game_dir: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Undo a launcher replacement that may have been interrupted anywhere.
-///
-/// `had_original` says whether `StardewValley-original` already existed before this
-/// install, i.e. SMAPI was already installed and the launcher already pointed at it.
-fn rollback_launcher(game_dir: &Path, had_original: bool) -> Result<(), AppError> {
-    let launcher = game_dir.join(LAUNCHER);
-    if !had_original {
-        restore_launcher(game_dir)?;
-        return Ok(());
-    }
-    // A reinstall: the previous launcher was SMAPI's script. If the replacement did not
-    // get as far as moving it into place, put the script there instead of leaving no
-    // launcher at all.
-    if !launcher.exists() {
-        let script = game_dir.join(LAUNCHER_SCRIPT);
-        if script.is_file() {
-            fs::rename(&script, &launcher)
-                .map_err(|e| AppError::with_detail("smapiInstallFailed", e))?;
-        }
-    }
-    Ok(())
-}
-
 /// Undo `replace_launcher`, restoring the game's own launcher when a backup exists.
 fn restore_launcher(game_dir: &Path) -> Result<bool, AppError> {
     let launcher = game_dir.join(LAUNCHER);
     let backup = game_dir.join(LAUNCHER_BACKUP);
-    if !backup.is_file() {
+    if !existing_file(&backup)? {
         return Ok(false);
     }
     remove_path(&launcher)?;
@@ -372,6 +418,20 @@ fn bundled_mod_dirs(bundle_dir: &Path) -> Result<Vec<String>, AppError> {
     )
 }
 
+fn mod_id(dir: &Path) -> Option<String> {
+    let path = dir.join("manifest.json");
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let value = read_json(&path)?;
+    value
+        .as_object()?
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("uniqueid"))
+        .and_then(|(_, id)| id.as_str())
+        .map(|id| id.trim().to_owned())
+}
+
 /// Folder names inside `dir` whose manifest declares one of `ids`.
 fn mods_with_ids(dir: &Path, ids: &[&str], code: &'static str) -> Result<Vec<String>, AppError> {
     if !dir.is_dir() {
@@ -384,16 +444,9 @@ fn mods_with_ids(dir: &Path, ids: &[&str], code: &'static str) -> Result<Vec<Str
         if !entry.file_type().map_err(failure)?.is_dir() {
             continue;
         }
-        let id = read_json(&entry.path().join("manifest.json")).and_then(|value| {
-            let object = value.as_object()?;
-            // SMAPI manifests spell this `UniqueId`; older ones used `UniqueID`.
-            object
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case("uniqueid"))
-                .and_then(|(_, id)| id.as_str())
-                .map(str::to_owned)
-        });
-        if id.is_some_and(|id| ids.contains(&id.as_str())) {
+        if mod_id(&entry.path())
+            .is_some_and(|id| ids.iter().any(|expected| id.eq_ignore_ascii_case(expected)))
+        {
             names.push(entry.file_name().to_string_lossy().into_owned());
         }
     }
@@ -432,15 +485,6 @@ fn clear_mods(mods: &Path) -> Result<u32, AppError> {
         }
     }
     Ok(removed)
-}
-
-/// Whether a recorded path stays inside the game directory.
-fn is_safe_relative(relative: &str) -> bool {
-    let path = Path::new(relative);
-    !path.is_absolute()
-        && path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
 }
 
 /// Read a JSON file, tolerating a byte order mark.
@@ -512,50 +556,93 @@ impl Backup {
             dir,
             entries: Vec::new(),
         };
-        for (index, target) in targets.iter().enumerate() {
-            let stored = backup.dir.join(index.to_string());
-            match fs::symlink_metadata(target) {
-                Ok(_) => {
-                    if let Err(error) = fs::rename(target, &stored) {
-                        // Put back whatever was already moved before giving up.
-                        let _ = backup.rollback();
-                        return Err(AppError::with_detail("smapiInstallFailed", error));
-                    }
-                    backup.entries.push((target.clone(), BackupKind::Moved));
-                }
+        for target in targets {
+            // Preserve relative names so an interrupted restore can be recovered by hand.
+            let relative = target
+                .strip_prefix(game_dir)
+                .expect("install target inside game");
+            let stored = backup.dir.join(relative);
+            let kind = match fs::symlink_metadata(target) {
+                Ok(_) => fs::create_dir_all(stored.parent().unwrap())
+                    .and_then(|_| fs::rename(target, &stored))
+                    .map(|_| BackupKind::Moved),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    backup.entries.push((target.clone(), BackupKind::Missing));
+                    Ok(BackupKind::Missing)
                 }
+                Err(error) => Err(error),
+            };
+            match kind {
+                Ok(kind) => backup.entries.push((target.clone(), kind)),
                 Err(error) => {
-                    let _ = backup.rollback();
-                    return Err(AppError::with_detail("smapiInstallFailed", error));
+                    backup.rollback()?;
+                    return Err(install_error(error));
                 }
             }
         }
         Ok(backup)
     }
 
-    fn restore(&self) -> Result<(), AppError> {
-        let failure = |e: std::io::Error| AppError::with_detail("smapiInstallFailed", e);
-        for (index, (target, kind)) in self.entries.iter().enumerate() {
-            remove_path(target)?;
-            if matches!(kind, BackupKind::Moved) {
-                let stored = self.dir.join(index.to_string());
-                fs::rename(&stored, target).map_err(failure)?;
+    /// Restore as much as possible even if a single file is locked. Never discard a
+    /// remaining original. The error tells the user where to find the recoverable tree.
+    fn rollback(self) -> Result<(), AppError> {
+        let game_dir = self.dir.parent().unwrap();
+        let mut failures = Vec::new();
+        for (target, kind) in &self.entries {
+            let result = remove_path(target).and_then(|_| {
+                if matches!(kind, BackupKind::Moved) {
+                    let stored = self.dir.join(target.strip_prefix(game_dir).unwrap());
+                    fs::rename(stored, target).map_err(install_error)?;
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
+                failures.push(format!(
+                    "{}: {}",
+                    target.display(),
+                    error.detail.unwrap_or_default()
+                ));
             }
         }
+        if !failures.is_empty() {
+            return Err(AppError::with_detail(
+                "smapiRollbackIncomplete",
+                format!("{}\n{}", self.dir.display(), failures.join("\n")),
+            ));
+        }
+        self.discard();
         Ok(())
-    }
-
-    /// Restore every target, then remove the scratch directory. Used by the failure path:
-    /// leaving an empty `.lingrid-install-*` folder behind would confuse the next run.
-    fn rollback(self) -> Result<(), AppError> {
-        let result = self.restore();
-        let _ = fs::remove_dir_all(&self.dir);
-        result
     }
 
     fn discard(self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn incomplete_rollback_keeps_the_unrestored_backup() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let parent = temp.path().join("Mods");
+    let target = parent.join("SaveBackup");
+    fs::create_dir(&parent).unwrap();
+    fs::write(&target, b"original").unwrap();
+    let other = temp.path().join("other.txt");
+    fs::write(&other, b"second").unwrap();
+    let backup = Backup::create(temp.path(), &[target, other.clone()]).unwrap();
+    let scratch = backup.dir.clone();
+    // Simulate an inaccessible destination after an install has moved the original aside.
+    fs::remove_dir(&parent).unwrap();
+    fs::write(&parent, b"blocked").unwrap();
+    let error = backup.rollback().unwrap_err();
+    assert_eq!(error.code, "smapiRollbackIncomplete");
+    assert!(error.detail.unwrap().contains(scratch.to_str().unwrap()));
+    assert_eq!(fs::read(other).unwrap(), b"second");
+    assert!(
+        scratch.join("Mods/SaveBackup").is_file(),
+        "rollback deleted the only recoverable original"
+    );
+    assert_eq!(
+        fs::read(scratch.join("Mods/SaveBackup")).unwrap(),
+        b"original"
+    );
 }

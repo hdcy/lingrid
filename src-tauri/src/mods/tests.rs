@@ -76,9 +76,10 @@ fn wrapped_packs_and_manifest_less_folders_are_handled() {
     let mods = scan::scan(temp.path()).unwrap();
 
     let folders: Vec<&str> = mods.iter().map(|item| item.folder.as_str()).collect();
-    assert_eq!(folders, ["Plain", "Wrapped"]);
-    let wrapped = mods.iter().find(|item| item.folder == "Wrapped").unwrap();
+    assert_eq!(folders, ["inner", "Plain"]);
+    let wrapped = mods.iter().find(|item| item.folder == "inner").unwrap();
     assert_eq!(wrapped.name, "Wrapped");
+    assert_eq!(wrapped.path, temp.path().join("Mods/Wrapped/inner"));
     assert!(!wrapped.manifest_missing);
     let plain = mods.iter().find(|item| item.folder == "Plain").unwrap();
     assert!(plain.manifest_missing);
@@ -95,58 +96,86 @@ fn a_missing_mods_folder_is_not_an_error() {
 fn toggling_renames_the_folder_and_never_clobbers() {
     let temp = game();
     let mods = temp.path().join("Mods");
-    fs::create_dir_all(mods.join("Alpha")).unwrap();
+    let active = mods.join("Alpha");
+    let disabled = mods.join(".Alpha");
+    fs::create_dir_all(&active).unwrap();
+    fs::write(active.join("manifest.json"), ALPHA).unwrap();
 
-    manage::set_enabled(&mods, "Alpha", false).unwrap();
-    assert!(!mods.join("Alpha").exists());
-    assert!(mods.join(".Alpha").is_dir());
+    manage::set_enabled(temp.path(), &active, Some("A.Alpha"), false).unwrap();
+    assert!(!active.exists());
+    assert!(disabled.is_dir());
+    manage::set_enabled(temp.path(), &disabled, Some("A.Alpha"), true).unwrap();
+    assert!(active.is_dir());
+    assert!(!disabled.exists());
 
-    // The name is accepted with or without the dot, both ways.
-    manage::set_enabled(&mods, ".Alpha", true).unwrap();
-    assert!(mods.join("Alpha").is_dir());
-    assert!(!mods.join(".Alpha").exists());
-
-    // If something already sits at the target name, refuse instead of overwriting it.
-    fs::create_dir_all(mods.join(".Alpha")).unwrap();
+    fs::create_dir_all(&disabled).unwrap();
     assert_eq!(
-        manage::set_enabled(&mods, "Alpha", false).unwrap_err().code,
+        manage::set_enabled(temp.path(), &active, Some("A.Alpha"), false)
+            .unwrap_err()
+            .code,
         "modFolderTaken"
     );
-    assert!(mods.join("Alpha").is_dir(), "the original stays put");
+    assert!(active.is_dir(), "the original stays put");
 }
 
 #[test]
-fn removal_accepts_both_names_and_rejects_traversal() {
+fn removal_rejects_traversal_foreign_and_stale_targets() {
     let temp = game();
     let mods = temp.path().join("Mods");
-    fs::create_dir_all(mods.join("Alpha")).unwrap();
-    fs::create_dir_all(mods.join(".Beta")).unwrap();
-    fs::create_dir_all(temp.path().join("Outside")).unwrap();
-
-    manage::remove(&mods, "Alpha").unwrap();
-    manage::remove(&mods, ".Beta").unwrap();
-    assert!(!mods.join("Alpha").exists());
-    assert!(!mods.join(".Beta").exists());
-
-    for bad in ["../Outside", "..", "", ".", "nested/Path"] {
+    let outside = temp.path().join("Outside");
+    fs::create_dir_all(&outside).unwrap();
+    for bad in [
+        mods.join("../Outside"),
+        mods.join(".."),
+        mods.clone(),
+        mods.join("."),
+        outside.clone(),
+        "nested/Path".into(),
+    ] {
         assert_eq!(
-            manage::remove(&mods, bad).unwrap_err().code,
-            "modFolderInvalid",
-            "{bad} must be rejected"
+            manage::remove(temp.path(), &bad, None).unwrap_err().code,
+            "modFolderInvalid"
+        );
+        assert_eq!(
+            manage::set_enabled(temp.path(), &bad, None, false)
+                .unwrap_err()
+                .code,
+            "modFolderInvalid"
         );
     }
-    assert!(temp.path().join("Outside").is_dir(), "nothing escaped");
-
+    assert!(outside.is_dir());
+    let path = mods.join("Alpha");
+    write(&path.join("manifest.json"), r#"{"UniqueID":"New.Alpha"}"#);
     assert_eq!(
-        manage::set_enabled(&mods, "../Outside", false)
+        manage::remove(temp.path(), &path, Some("Old.Alpha"))
             .unwrap_err()
             .code,
-        "modFolderInvalid"
-    );
-    assert_eq!(
-        manage::remove(&mods, "Missing").unwrap_err().code,
         "modNotFound"
     );
+    assert!(path.is_dir());
+    assert_eq!(
+        manage::remove(temp.path(), &mods.join("Missing"), None)
+            .unwrap_err()
+            .code,
+        "modNotFound"
+    );
+    manage::remove(temp.path(), &path, Some("New.Alpha")).unwrap();
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_does_not_follow_a_group_link() {
+    let temp = game();
+    let outside = temp.path().join("Outside");
+    write(
+        &outside.join("Alpha/manifest.json"),
+        r#"{"UniqueID":"A.Alpha"}"#,
+    );
+    let group = temp.path().join("Mods/Group");
+    std::os::unix::fs::symlink(&outside, &group).unwrap();
+    assert!(manage::remove(temp.path(), &group.join("Alpha"), Some("A.Alpha")).is_err());
+    assert!(outside.join("Alpha/manifest.json").is_file());
 }
 
 fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -335,4 +364,273 @@ fn refuses_a_second_copy_of_an_installed_mod() {
         "modDuplicate"
     );
     assert!(!temp.path().join("Mods/Two").exists());
+}
+
+#[test]
+fn required_dependencies_are_checked_against_installed_mods() {
+    let temp = game();
+    write(
+        &temp.path().join("Mods/Framework/manifest.json"),
+        r#"{"Name":"Framework","Author":"A","Version":"1.0.0","UniqueID":"A.Framework"}"#,
+    );
+    write(
+        &temp.path().join("Mods/UsesFramework/manifest.json"),
+        r#"{"Name":"Uses","Author":"A","Version":"1.0.0","UniqueID":"A.Uses",
+            "Dependencies":[
+                {"UniqueID":"A.Framework","IsRequired":true},
+                {"UniqueID":"A.Missing","IsRequired":true},
+                {"UniqueID":"A.Optional","IsRequired":false}
+            ]}"#,
+    );
+    write(
+        &temp.path().join("Mods/.DisabledDep/manifest.json"),
+        r#"{"Name":"Dep","Author":"A","Version":"1.0.0","UniqueID":"A.DisabledDep"}"#,
+    );
+    // `IsRequired` is missing here; SMAPI treats that as required.
+    write(
+        &temp.path().join("Mods/NeedsDisabled/manifest.json"),
+        r#"{"Name":"Needs","Author":"A","Version":"1.0.0","UniqueID":"A.Needs",
+            "Dependencies":[{"UniqueID":"A.DisabledDep"}]}"#,
+    );
+
+    let mods = scan::scan(temp.path()).unwrap();
+    let by_folder = |folder: &str| mods.iter().find(|item| item.folder == folder).unwrap();
+
+    let uses = by_folder("UsesFramework");
+    assert_eq!(uses.missing_dependencies, ["A.Missing"]);
+    assert!(uses.disabled_dependencies.is_empty());
+
+    let needs = by_folder("NeedsDisabled");
+    assert!(needs.missing_dependencies.is_empty());
+    assert_eq!(needs.disabled_dependencies, ["A.DisabledDep"]);
+
+    // An installed and enabled dependency is silent.
+    assert!(by_folder("Framework").missing_dependencies.is_empty());
+    assert!(by_folder("Framework").disabled_dependencies.is_empty());
+}
+
+#[test]
+fn removing_a_disabled_copy_preserves_its_active_namesake() {
+    let temp = game();
+    let mods = temp.path().join("Mods");
+    write(
+        &mods.join("Alpha/manifest.json"),
+        r#"{"Name":"Current","UniqueID":"A.Current"}"#,
+    );
+    write(
+        &mods.join(".Alpha/manifest.json"),
+        r#"{"Name":"Old","UniqueID":"A.Old"}"#,
+    );
+    let rows = scan::scan(temp.path()).unwrap();
+    let old = rows.iter().find(|m| !m.enabled).unwrap();
+    // Mirror ModsPage: the IPC argument comes from the selected row.
+    manage::remove(temp.path(), &old.path, old.unique_id.as_deref()).unwrap();
+    assert!(
+        mods.join("Alpha/manifest.json").exists(),
+        "deleting Old removed Current"
+    );
+    assert!(!mods.join(".Alpha/manifest.json").exists());
+    assert!(manage::remove(temp.path(), &old.path, old.unique_id.as_deref()).is_err());
+    assert!(mods.join("Alpha/manifest.json").exists());
+}
+
+#[test]
+fn removing_one_listed_mod_preserves_its_sibling() {
+    let temp = game();
+    let mods = temp.path().join("Mods");
+    write(
+        &mods.join("Group/One/manifest.json"),
+        r#"{"Name":"One","UniqueID":"A.One"}"#,
+    );
+    write(
+        &mods.join("Group/Two/manifest.json"),
+        r#"{"Name":"Two","UniqueID":"B.Two"}"#,
+    );
+    let rows = scan::scan(temp.path()).unwrap();
+    assert_eq!(rows.len(), 2);
+    let one = rows.iter().find(|m| m.name == "One").unwrap();
+    let id = one.unique_id.as_deref();
+    assert!(manage::remove(temp.path(), &mods.join("Group"), None).is_err());
+    manage::set_enabled(temp.path(), &one.path, id, false).unwrap();
+    assert!(mods.join("Group/.One/manifest.json").is_file());
+    assert!(mods.join("Group/Two/manifest.json").is_file());
+    manage::remove(temp.path(), &mods.join("Group/.One"), id).unwrap();
+    assert!(mods.join("Group/Two/manifest.json").is_file());
+}
+
+#[test]
+fn a_disabled_ancestor_does_not_get_renamed_by_a_child_action() {
+    let temp = game();
+    let path = temp.path().join("Mods/.Group/More/Child");
+    write(&path.join("manifest.json"), r#"{"UniqueID":"A.Child"}"#);
+    let child = scan::scan(temp.path()).unwrap().pop().unwrap();
+    assert!(child.disabled_by_parent && !child.enabled);
+    assert!(
+        manage::set_enabled(temp.path(), &child.path, child.unique_id.as_deref(), true).is_err()
+    );
+    assert!(path.exists());
+}
+
+#[test]
+fn wrapped_mods_are_not_merged_when_installing() {
+    let temp = game();
+    let file = archive(
+        &temp,
+        "Collection.zip",
+        &[
+            ("Collection/Alpha/manifest.json", ALPHA),
+            ("Collection/Alpha/settings.json", b"one"),
+            ("Collection/Beta/manifest.json", BETA),
+            ("Collection/Beta/settings.json", b"two"),
+        ],
+    );
+    let report = install::install(temp.path(), &file).unwrap();
+    assert_eq!(report.folders, ["Alpha", "Beta"]);
+    let mods = temp.path().join("Mods");
+    assert_eq!(fs::read(mods.join("Alpha/settings.json")).unwrap(), b"one");
+    assert_eq!(fs::read(mods.join("Beta/settings.json")).unwrap(), b"two");
+    let rows = scan::scan(temp.path()).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].unique_id.as_deref(), Some("A.Alpha"));
+    assert_eq!(rows[1].unique_id.as_deref(), Some("B.Beta"));
+}
+
+#[test]
+fn archive_destination_collisions_are_rejected_before_committing() {
+    let temp = game();
+    let file = archive(
+        &temp,
+        "Collision.zip",
+        &[
+            ("MyMod/manifest.json", ALPHA),
+            (".mymod/manifest.json", BETA),
+        ],
+    );
+    assert_eq!(
+        install::install(temp.path(), &file).unwrap_err().code,
+        "modFolderTaken"
+    );
+    assert_eq!(fs::read_dir(temp.path().join("Mods")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn nexus_root_archives_use_distinct_mod_ids() {
+    let temp = game();
+    for (bytes, expected) in [(ALPHA, "A.Alpha"), (BETA, "B.Beta")] {
+        let file = archive(&temp, "mod.zip", &[("manifest.json", bytes)]);
+        let report = install::install_nexus(temp.path(), &file).unwrap();
+        assert_eq!(report.folders, [expected]);
+    }
+    assert_eq!(scan::scan(temp.path()).unwrap().len(), 2);
+}
+
+#[test]
+fn oversized_manifest_leaves_no_install_or_staging_directory() {
+    let temp = TempDir::new().unwrap();
+    let large = vec![0; scan::MAX_MANIFEST_BYTES as usize + 1];
+    let file = archive(&temp, "Large.zip", &[("manifest.json", &large)]);
+    assert_eq!(
+        install::install(temp.path(), &file).unwrap_err().code,
+        "modArchiveLimit"
+    );
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn content_pack_for_is_required_even_without_a_dependencies_array() {
+    let temp = game();
+    write(
+        &temp.path().join("Mods/Pack/manifest.json"),
+        r#"{"Name":"Pack","Version":"1.0.0","Author":"A","UniqueID":"A.Pack",
+            "ContentPackFor":{"UniqueID":"Pathoschild.ContentPatcher"}}"#,
+    );
+    let rows = scan::scan(temp.path()).unwrap();
+    assert_eq!(rows[0].missing_dependencies, ["Pathoschild.ContentPatcher"]);
+}
+
+#[test]
+fn nested_disabled_provider_is_not_counted_as_enabled() {
+    let temp = game();
+    write(
+        &temp.path().join("Mods/Tools/.Provider/manifest.json"),
+        r#"{"Name":"Provider","UniqueID":"A.Provider"}"#,
+    );
+    write(
+        &temp.path().join("Mods/Consumer/manifest.json"),
+        r#"{"Name":"Consumer","UniqueID":"A.Consumer","Dependencies":[{"UniqueID":"A.Provider"}]}"#,
+    );
+    let rows = scan::scan(temp.path()).unwrap();
+    let consumer = rows.iter().find(|m| m.name == "Consumer").unwrap();
+    assert_eq!(consumer.disabled_dependencies, ["A.Provider"]);
+}
+
+#[test]
+fn an_active_provider_is_not_masked_by_a_disabled_backup() {
+    let temp = game();
+    let root = temp.path().join("Mods");
+    write(
+        &root.join("Consumer/manifest.json"),
+        r#"{"Name":"Consumer","UniqueID":"A.Consumer","Dependencies":[{"UniqueID":"A.Provider"}]}"#,
+    );
+    // The two roots under Group are sorted by path. Exercise both orders.
+    for (active, disabled) in [("A", "B"), ("B", "A")] {
+        let group = root.join("Group");
+        write(
+            &group.join(active).join("Provider/manifest.json"),
+            r#"{"UniqueID":"A.Provider"}"#,
+        );
+        write(
+            &group.join(disabled).join(".Backup/manifest.json"),
+            r#"{"UniqueID":"a.provider"}"#,
+        );
+        let rows = scan::scan(temp.path()).unwrap();
+        let consumer = rows.iter().find(|m| m.name == "Consumer").unwrap();
+        assert!(consumer.disabled_dependencies.is_empty());
+        assert!(consumer.missing_dependencies.is_empty());
+        assert!(rows.iter().all(|item| !item.duplicate_id));
+        fs::remove_dir_all(group).unwrap();
+    }
+}
+
+#[test]
+fn duplicate_warnings_only_mark_active_copies_and_required_ids_are_unique() {
+    let temp = game();
+    let mods = temp.path().join("Mods");
+    for folder in ["One", "Two", ".Old"] {
+        write(
+            &mods.join(folder).join("manifest.json"),
+            r#"{"UniqueID":"A.Provider"}"#,
+        );
+    }
+    write(
+        &mods.join("Pack/manifest.json"),
+        r#"{"UniqueID":"A.Pack","contentpackfor":{"uniqueid":"a.host"},
+            "Dependencies":[{"UniqueID":"A.Host"},{"UniqueID":"A.HOST"},
+            {"UniqueID":"a.pack"},{"UniqueID":"A.Other","IsRequired":false}]}"#,
+    );
+    let rows = scan::scan(temp.path()).unwrap();
+    let duplicates: Vec<_> = rows
+        .iter()
+        .filter(|m| m.duplicate_id)
+        .map(|m| m.folder.as_str())
+        .collect();
+    assert_eq!(duplicates, ["One", "Two"]);
+    assert_eq!(
+        rows.iter()
+            .find(|m| m.folder == "Pack")
+            .unwrap()
+            .missing_dependencies,
+        ["A.Host"]
+    );
+}
+
+#[test]
+fn disabling_without_a_manifest_must_be_reversible_from_the_list() {
+    let temp = game();
+    let root = temp.path().join("Mods");
+    write(&root.join("Plain/content.xnb"), "asset");
+    let row = scan::scan(temp.path()).unwrap().pop().unwrap();
+    assert!(manage::set_enabled(temp.path(), &row.path, None, false).is_err());
+    assert!(root.join("Plain/content.xnb").exists());
 }

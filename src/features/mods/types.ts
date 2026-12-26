@@ -5,14 +5,20 @@ export interface InstalledMod {
   path: string;
   /** Whether SMAPI will load it. */
   enabled: boolean;
+  disabledByParent: boolean;
   name: string;
   author: string;
   version: string;
   uniqueId: string | null;
+  duplicateId: boolean;
   description: string | null;
   /** Nexus mod id parsed from the manifest's update keys. */
   nexusId: number | null;
-  /** True for content packs and anything else without a readable manifest. */
+  /** Required dependencies that are not installed at all. */
+  missingDependencies: string[];
+  /** Required dependencies that are installed but disabled, so SMAPI will not load them. */
+  disabledDependencies: string[];
+  /** True for folders without a readable manifest. */
   manifestMissing: boolean;
 }
 
@@ -23,15 +29,19 @@ export interface InstalledModsReport {
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const optionalString = (value: unknown) => value === null || typeof value === 'string';
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === 'string');
 
 function invalid(): never { throw { code: 'invalidResponse' }; }
 
 export function decodeMod(value: unknown): InstalledMod {
   if (!record(value) || typeof value.folder !== 'string' || typeof value.path !== 'string'
-      || typeof value.enabled !== 'boolean' || typeof value.name !== 'string'
+      || typeof value.disabledByParent !== 'boolean' || typeof value.enabled !== 'boolean' || typeof value.name !== 'string'
       || typeof value.author !== 'string' || typeof value.version !== 'string'
-      || !optionalString(value.uniqueId) || !optionalString(value.description)
+      || typeof value.duplicateId !== 'boolean' || !optionalString(value.uniqueId) || !optionalString(value.description)
       || !(value.nexusId === null || typeof value.nexusId === 'number')
+      || !isStringArray(value.missingDependencies)
+      || !isStringArray(value.disabledDependencies)
       || typeof value.manifestMissing !== 'boolean') return invalid();
   return value as unknown as InstalledMod;
 }

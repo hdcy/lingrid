@@ -11,16 +11,10 @@ use std::path::Path;
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 
-/// Every command resolves the `Mods` folder through the game directory validator, so a
-/// stray path can never be used to rename or delete something else.
-fn mods_dir(path: &str) -> Result<std::path::PathBuf, AppError> {
-    let installation = validation::validate(Path::new(path), GameSource::Manual)?;
-    Ok(installation.path.join("Mods"))
-}
-
 #[tauri::command]
 pub async fn list_mods(path: String) -> Result<Vec<InstalledMod>, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = crate::game_files();
         let installation = validation::validate(Path::new(&path), GameSource::Manual)?;
         scan::scan(&installation.path)
     })
@@ -30,20 +24,40 @@ pub async fn list_mods(path: String) -> Result<Vec<InstalledMod>, AppError> {
 
 /// Turn a mod on or off. SMAPI skips folders whose name starts with a dot.
 #[tauri::command]
-pub async fn set_mod_enabled(path: String, folder: String, enabled: bool) -> Result<(), AppError> {
+pub async fn set_mod_enabled(
+    path: String,
+    mod_path: String,
+    unique_id: Option<String>,
+    enabled: bool,
+) -> Result<(), AppError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = mods_dir(&path)?;
-        manage::set_enabled(&dir, &folder, enabled).map(|_| ())
+        let _guard = crate::game_files();
+        let installation = validation::validate(Path::new(&path), GameSource::Manual)?;
+        manage::set_enabled(
+            &installation.path,
+            Path::new(&mod_path),
+            unique_id.as_deref(),
+            enabled,
+        )
     })
     .await
     .map_err(|e| AppError::with_detail("modRenameFailed", e))?
 }
 
 #[tauri::command]
-pub async fn remove_mod(path: String, folder: String) -> Result<(), AppError> {
+pub async fn remove_mod(
+    path: String,
+    mod_path: String,
+    unique_id: Option<String>,
+) -> Result<(), AppError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = mods_dir(&path)?;
-        manage::remove(&dir, &folder)
+        let _guard = crate::game_files();
+        let installation = validation::validate(Path::new(&path), GameSource::Manual)?;
+        manage::remove(
+            &installation.path,
+            Path::new(&mod_path),
+            unique_id.as_deref(),
+        )
     })
     .await
     .map_err(|e| AppError::with_detail("modRemoveFailed", e))?

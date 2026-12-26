@@ -2,9 +2,12 @@ use super::model::InstalledMod;
 use crate::error::AppError;
 use serde_json::{Map, Value};
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
+
+pub(super) const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
 /// Folders SMAPI itself skips; they are never mods.
 const IGNORED: [&str; 3] = [".cache", "__MACOSX", ".DS_Store"];
@@ -18,6 +21,7 @@ struct Manifest {
     unique_id: Option<String>,
     description: Option<String>,
     nexus_id: Option<u64>,
+    dependencies: Vec<String>,
 }
 
 /// List the mods installed in the game's `Mods` folder.
@@ -26,80 +30,137 @@ struct Manifest {
 /// `enabled: false` so the UI can offer to turn them back on again.
 pub fn scan(game_dir: &Path) -> Result<Vec<InstalledMod>, AppError> {
     let mods = game_dir.join("Mods");
-    if !mods.is_dir() {
-        return Ok(Vec::new());
+    match fs::symlink_metadata(&mods) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(m) if m.is_dir() => {}
+        _ => return Err(AppError::new("modsUnreadable")),
     }
-    let failure = |e: std::io::Error| AppError::with_detail("modsUnreadable", e);
-    let mut result = Vec::new();
-    for entry in fs::read_dir(&mods).map_err(failure)? {
-        let entry = entry.map_err(failure)?;
-        if !entry.file_type().map_err(failure)?.is_dir() {
-            continue;
+    let mut scanned = Vec::new();
+    for top in subdirectories(&mods).map_err(unreadable)? {
+        let mut roots = manifest_roots(&top).map_err(unreadable)?;
+        if roots.is_empty() && !hidden(&top) {
+            // Keep standalone XNB folders visible without listing every asset subdirectory.
+            roots.push(top);
         }
-        let raw = entry.file_name().to_string_lossy().into_owned();
-        if IGNORED.contains(&raw.as_str()) {
-            continue;
+        for path in roots {
+            let Some(raw) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let folder = raw.trim_start_matches('.').to_owned();
+            let enabled_here = !raw.starts_with('.');
+            let disabled_by_parent = path
+                .ancestors()
+                .skip(1)
+                .take_while(|p| *p != mods)
+                .any(hidden);
+            let manifest = read_manifest(&path.join("manifest.json"));
+            if folder.is_empty() || (manifest.is_none() && (!enabled_here || disabled_by_parent)) {
+                continue;
+            }
+            let manifest_missing = manifest.is_none();
+            let manifest = manifest.unwrap_or_default();
+            let name = if manifest.name.is_empty() {
+                folder.clone()
+            } else {
+                manifest.name
+            };
+            scanned.push((
+                InstalledMod {
+                    path,
+                    folder,
+                    disabled_by_parent,
+                    enabled: enabled_here && !disabled_by_parent,
+                    name,
+                    author: manifest.author,
+                    version: manifest.version,
+                    unique_id: manifest.unique_id,
+                    duplicate_id: false,
+                    description: manifest.description,
+                    nexus_id: manifest.nexus_id,
+                    missing_dependencies: Vec::new(),
+                    disabled_dependencies: Vec::new(),
+                    manifest_missing,
+                },
+                manifest.dependencies,
+            ));
         }
-        let folder = raw.trim_start_matches('.').to_owned();
-        if folder.is_empty() {
-            continue;
-        }
-        let (manifest_path, manifest) = find_manifest(&entry.path());
-        // A dot folder without a manifest is a leftover, not a disabled mod.
-        if manifest.is_none() && raw.starts_with('.') {
-            continue;
-        }
-        let manifest = manifest.unwrap_or_default();
-        let name = if manifest.name.is_empty() {
-            folder.clone()
-        } else {
-            manifest.name.clone()
-        };
-        result.push(InstalledMod {
-            path: manifest_path
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(&entry.path())
-                .to_path_buf(),
-            folder,
-            enabled: !raw.starts_with('.'),
-            name,
-            author: manifest.author,
-            version: manifest.version,
-            unique_id: manifest.unique_id,
-            description: manifest.description,
-            nexus_id: manifest.nexus_id,
-            manifest_missing: manifest_path.is_none(),
-        });
     }
+
+    // Zero means installed but disabled. A disabled backup never masks a live copy.
+    let mut active = HashMap::<String, usize>::new();
+    for (item, _) in &scanned {
+        if let Some(id) = &item.unique_id {
+            *active.entry(id.to_lowercase()).or_default() += usize::from(item.enabled);
+        }
+    }
+    let mut result: Vec<InstalledMod> = scanned
+        .into_iter()
+        .map(|(mut item, dependencies)| {
+            let own_id = item.unique_id.as_ref().map(|id| id.to_lowercase());
+            item.duplicate_id = item.enabled && own_id.as_ref().is_some_and(|id| active[id] > 1);
+            for dependency in dependencies {
+                let key = dependency.to_lowercase();
+                if own_id.as_ref() == Some(&key) {
+                    continue;
+                }
+                match active.get(&key) {
+                    None => item.missing_dependencies.push(dependency),
+                    Some(0) => item.disabled_dependencies.push(dependency),
+                    _ => {}
+                }
+            }
+            item
+        })
+        .collect();
     result.sort_by_key(|item| item.folder.to_lowercase());
     Ok(result)
 }
 
-/// Find a manifest in the folder itself or one level below, as SMAPI does when a pack
-/// wraps its content in an extra directory.
-fn find_manifest(dir: &Path) -> (Option<PathBuf>, Option<Manifest>) {
-    let direct = dir.join("manifest.json");
-    if let Some(manifest) = read_manifest(&direct) {
-        return (Some(direct), Some(manifest));
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return (None, None);
-    };
-    for entry in entries.flatten() {
-        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
-            continue;
+fn unreadable(error: std::io::Error) -> AppError {
+    AppError::with_detail("modsUnreadable", error)
+}
+
+fn hidden(dir: &Path) -> bool {
+    dir.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+}
+
+pub(super) fn ignored(name: &str) -> bool {
+    IGNORED.iter().any(|skip| name.eq_ignore_ascii_case(skip))
+}
+
+fn subdirectories(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && !ignored(&entry.file_name().to_string_lossy()) {
+            dirs.push(entry.path());
         }
-        let nested = entry.path().join("manifest.json");
-        if let Some(manifest) = read_manifest(&nested) {
-            return (Some(nested), Some(manifest));
+    }
+    Ok(dirs)
+}
+
+/// Traverse groups, stopping at each mod root. Never follow directory links.
+pub(super) fn manifest_roots(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut pending = vec![dir.to_owned()];
+    let mut roots = Vec::new();
+    while let Some(path) = pending.pop() {
+        match fs::symlink_metadata(path.join("manifest.json")) {
+            Ok(m) if m.is_file() => roots.push(path),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => pending.extend(subdirectories(&path)?),
         }
     }
-    (None, None)
+    roots.sort();
+    Ok(roots)
 }
 
 fn read_manifest(path: &Path) -> Option<Manifest> {
-    let text = String::from_utf8(fs::read(path).ok()?).ok()?;
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
     let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let object = value.as_object()?;
     Some(Manifest {
@@ -109,6 +170,7 @@ fn read_manifest(path: &Path) -> Option<Manifest> {
         unique_id: Some(text_field(object, "UniqueID")).filter(|value| !value.is_empty()),
         description: Some(text_field(object, "Description")).filter(|value| !value.is_empty()),
         nexus_id: nexus_id(object),
+        dependencies: dependencies(object),
     })
 }
 
@@ -140,6 +202,23 @@ fn version_field(object: &Map<String, Value>) -> String {
         Some(other) => other.to_string(),
         None => String::new(),
     }
+}
+
+/// A content pack always requires its host, even without an explicit Dependencies list.
+fn dependencies(object: &Map<String, Value>) -> Vec<String> {
+    let required = field(object, "Dependencies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .filter(|item| field(item, "IsRequired").and_then(Value::as_bool) != Some(false));
+    let host = field(object, "ContentPackFor").and_then(Value::as_object);
+    let mut seen = HashSet::new();
+    required
+        .chain(host)
+        .map(|item| text_field(item, "UniqueID"))
+        .filter(|id| !id.is_empty() && seen.insert(id.to_lowercase()))
+        .collect()
 }
 
 /// `UpdateKeys: ["Nexus:2400", …]` links a folder back to its Nexus page.

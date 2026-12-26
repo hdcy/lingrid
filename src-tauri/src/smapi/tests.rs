@@ -106,7 +106,7 @@ fn linux_install_replaces_launcher_and_derives_deps_json() {
     game_dir(&game, GameRuntime::Linux);
     bundle(&bundle_dir, GameRuntime::Linux);
 
-    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
     let outcome = &report.outcome;
 
     assert_eq!(outcome.version, "4.5.2");
@@ -137,7 +137,7 @@ fn only_allowlisted_bundled_mods_are_installed() {
     game_dir(&game, GameRuntime::Linux);
     bundle(&bundle_dir, GameRuntime::Linux);
 
-    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
 
     assert!(game.join("Mods/SaveBackup/manifest.json").is_file());
     assert!(game.join("Mods/ConsoleCommands/manifest.json").is_file());
@@ -152,7 +152,7 @@ fn windows_install_keeps_the_game_launcher() {
     game_dir(&game, GameRuntime::Windows);
     bundle(&bundle_dir, GameRuntime::Windows);
 
-    let report = install::install(&game, &bundle_dir, GameRuntime::Windows, "4.5.2").unwrap();
+    let report = install::install(&game, &bundle_dir, GameRuntime::Windows, "4.5.2", None).unwrap();
 
     // Windows cannot be redirected by the installer; the game launcher stays untouched.
     assert!(!report.outcome.launcher_replaced);
@@ -172,7 +172,7 @@ fn uninstall_restores_the_original_launcher() {
     let bundle_dir = temp.path().join("bundle");
     game_dir(&game, GameRuntime::Linux);
     bundle(&bundle_dir, GameRuntime::Linux);
-    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
 
     uninstall(&game, GameRuntime::Linux, &report.created, false);
 
@@ -201,7 +201,7 @@ fn uninstall_removes_bundled_mods_and_created_files() {
     game_dir(&game, GameRuntime::Linux);
     bundle(&bundle_dir, GameRuntime::Linux);
 
-    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
 
     // The game fixture ships no `steam_appid.txt`, so SMAPI's install created it.
     assert!(report.created.contains(&"steam_appid.txt".to_owned()));
@@ -234,7 +234,7 @@ fn uninstall_keeps_files_the_game_shipped() {
     // A game that ships its own app id file: the install must not claim it as created.
     write(&game.join("steam_appid.txt"), "413150");
 
-    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
     assert!(!report.created.contains(&"steam_appid.txt".to_owned()));
 
     uninstall(&game, GameRuntime::Linux, &report.created, false);
@@ -257,7 +257,7 @@ fn uninstall_can_clear_every_mod() {
         r#"{"UniqueID":"My.Mod"}"#,
     );
     write(&game.join("Mods/MyMod/MyMod.dll"), "mod");
-    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
 
     let removed = uninstall(&game, GameRuntime::Linux, &report.created, true);
 
@@ -280,7 +280,8 @@ fn a_failed_install_rolls_back_completely() {
     // Linux installs must replace the launcher; without the script the install cannot finish.
     fs::remove_file(bundle_dir.join("unix-launcher.sh")).unwrap();
 
-    let error = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap_err();
+    let error =
+        install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap_err();
 
     assert_eq!(error.code, "smapiArchiveInvalid");
     assert_eq!(read(&game.join("StardewValley")), ORIGINAL_LAUNCHER);
@@ -312,13 +313,13 @@ fn reinstalling_keeps_the_original_launcher_and_user_settings() {
     let bundle_dir = temp.path().join("bundle");
     game_dir(&game, GameRuntime::Linux);
     bundle(&bundle_dir, GameRuntime::Linux);
-    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.1").unwrap();
+    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.1", None).unwrap();
     write(
         &game.join("smapi-internal/config.user.json"),
         r#"{"VerboseLogging":true}"#,
     );
 
-    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
 
     // The backup captured on the first install stays authoritative on upgrade.
     assert_eq!(
@@ -344,7 +345,7 @@ fn existing_user_mods_are_never_removed() {
         r#"{"UniqueID":"My.Mod"}"#,
     );
 
-    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    let report = install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
     uninstall(&game, GameRuntime::Linux, &report.created, false);
 
     assert!(game.join("Mods/MyMod/manifest.json").is_file());
@@ -474,13 +475,14 @@ fn install_records_survive_round_trips_and_damage() {
     fs::create_dir_all(&game).unwrap();
 
     assert_eq!(records::version_of(&record, &game), None);
-    records::remember(&record, &game, "4.5.2", vec!["steam_appid.txt".to_owned()]).unwrap();
+    write(&game.join("steam_appid.txt"), "413150");
+    records::remember(&record, &game, "4.5.2", &["steam_appid.txt".to_owned()]).unwrap();
     assert_eq!(
         records::version_of(&record, &game).as_deref(),
         Some("4.5.2")
     );
     assert_eq!(
-        records::created_of(&record, &game),
+        records::created_of(&record, &game).unwrap(),
         ["steam_appid.txt".to_owned()]
     );
 
@@ -488,7 +490,7 @@ fn install_records_survive_round_trips_and_damage() {
     // rather than silently overwritten: it may still list paths an uninstall must remove.
     fs::write(&record, "{not json").unwrap();
     assert_eq!(records::version_of(&record, &game), None);
-    assert!(records::created_of(&record, &game).is_empty());
+    assert!(records::created_of(&record, &game).unwrap().is_empty());
     assert!(
         fs::read_dir(record.parent().unwrap())
             .unwrap()
@@ -497,7 +499,7 @@ fn install_records_survive_round_trips_and_damage() {
         "the damaged record is preserved"
     );
 
-    records::remember(&record, &game, "4.5.2", Vec::new()).unwrap();
+    records::remember(&record, &game, "4.5.2", &[]).unwrap();
     records::forget(&record, &game).unwrap();
     assert_eq!(records::version_of(&record, &game), None);
 }
@@ -523,7 +525,7 @@ fn records_written_before_created_paths_existed_still_load() {
         records::version_of(&record, &game).as_deref(),
         Some("4.5.0")
     );
-    assert!(records::created_of(&record, &game).is_empty());
+    assert!(records::created_of(&record, &game).unwrap().is_empty());
 }
 
 #[test]
@@ -581,7 +583,7 @@ fn installs_the_real_release_into_a_copy_of_the_host_game() {
     let bundle = temp.path().join("bundle");
     archive::extract_bytes(&payload, &bundle).unwrap();
 
-    let report = install::install(&game, &bundle, GameRuntime::Linux, "probe").unwrap();
+    let report = install::install(&game, &bundle, GameRuntime::Linux, "probe", None).unwrap();
 
     assert!(report.outcome.launcher_replaced);
     assert!(game.join("smapi-internal/0Harmony.dll").is_file());
@@ -634,11 +636,13 @@ fn downloads_and_verifies_the_latest_release() {
 
     // Progress must be reported repeatedly and end exactly at the published size.
     let mut seen: Vec<(u64, Option<u64>)> = Vec::new();
-    let path = release::download(cache.path(), &release, |done, total| {
+    let partial = release::download(cache.path(), &release, |done, total| {
         seen.push((done, total))
     })
     .unwrap();
 
+    assert!(!target.exists());
+    let path = release::publish(cache.path(), &release, partial).unwrap();
     assert_eq!(path, target);
     assert!(seen.len() > 1, "expected incremental progress");
     assert_eq!(seen.last().unwrap().0, release.size);
@@ -719,7 +723,7 @@ fn a_successful_install_leaves_no_scratch_directory() {
     game_dir(&game, GameRuntime::Linux);
     bundle(&bundle_dir, GameRuntime::Linux);
 
-    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2").unwrap();
+    install::install(&game, &bundle_dir, GameRuntime::Linux, "4.5.2", None).unwrap();
 
     assert!(
         fs::read_dir(&game).unwrap().flatten().all(|entry| !entry
@@ -728,4 +732,243 @@ fn a_successful_install_leaves_no_scratch_directory() {
             .starts_with(".lingrid-install-")),
         "the scratch backup directory is removed after a successful install"
     );
+}
+
+#[test]
+fn smapi_does_not_replace_an_unrelated_user_mod_in_a_bundled_folder() {
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let payload = temp.path().join("bundle");
+    game_dir(&game, GameRuntime::Linux);
+    bundle(&payload, GameRuntime::Linux);
+    let other = game.join("Mods/SaveBackup");
+    let original = r#"{"Name":"Other","UniqueID":"User.Other"}"#;
+    write(&other.join("manifest.json"), original);
+    write(&other.join("personal.json"), "personal data");
+    assert_eq!(
+        install::install(&game, &payload, GameRuntime::Linux, "4.5.2", None)
+            .unwrap_err()
+            .code,
+        "smapiModConflict"
+    );
+    assert!(
+        other.join("personal.json").is_file(),
+        "the user's file was discarded"
+    );
+    assert_eq!(read(&other.join("manifest.json")), original);
+}
+
+#[test]
+fn uninstall_after_upgrade_remembers_first_install_files() {
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let payload = temp.path().join("bundle");
+    let record = temp.path().join("installed.json");
+    game_dir(&game, GameRuntime::Linux);
+    bundle(&payload, GameRuntime::Linux);
+    assert!(!game.join("steam_appid.txt").exists());
+    for version in ["4.5.1", "4.5.2"] {
+        install::install(&game, &payload, GameRuntime::Linux, version, Some(&record)).unwrap();
+    }
+    let created = records::created_of(&record, &game).unwrap();
+    uninstall(&game, GameRuntime::Linux, &created, false);
+    assert!(
+        !game.join("steam_appid.txt").exists(),
+        "lost track of a file created by the first install"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn smapi_upgrade_preserves_an_unreadable_user_config() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let payload = temp.path().join("bundle");
+    game_dir(&game, GameRuntime::Linux);
+    bundle(&payload, GameRuntime::Linux);
+    install::install(&game, &payload, GameRuntime::Linux, "4.5.1", None).unwrap();
+    let settings = game.join("smapi-internal/config.user.json");
+    let original = r#"{"VerboseLogging":true}"#;
+    write(&settings, original);
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = fs::read(&settings).is_err();
+    let result = install::install(&game, &payload, GameRuntime::Linux, "4.5.2", None);
+    if unreadable {
+        assert_eq!(result.unwrap_err().code, "smapiInstallFailed");
+    }
+    assert!(
+        settings.is_file(),
+        "upgrade discarded an existing unreadable config"
+    );
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(read(&settings), original);
+}
+
+#[test]
+fn invalid_downloads_never_become_cache_hits() {
+    let cache = TempDir::new().unwrap();
+    let release = super::model::SmapiRelease {
+        version: "test".into(),
+        asset_name: "installer.zip".into(),
+        asset_url: String::new(),
+        sha256: Some("aa24ead4341ffe368cc5c73145c150ba8ec6c922fe249b54512cf7d93a3a1243".into()),
+        size: 5,
+    };
+    let target = release::cached_path(cache.path(), &release);
+    fs::write(&target, b"stale").unwrap();
+    assert!(release::verified_cache(cache.path(), &release)
+        .unwrap()
+        .is_none());
+    assert!(!target.exists());
+    let partial = tempfile::NamedTempFile::new_in(cache.path())
+        .unwrap()
+        .into_temp_path();
+    fs::write(&partial, b"incomplete").unwrap();
+    assert_eq!(
+        release::publish(cache.path(), &release, partial)
+            .unwrap_err()
+            .code,
+        "smapiChecksumMismatch"
+    );
+    assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 0);
+    let partial = tempfile::NamedTempFile::new_in(cache.path())
+        .unwrap()
+        .into_temp_path();
+    fs::write(&partial, b"smapi").unwrap();
+    assert_eq!(
+        release::publish(cache.path(), &release, partial).unwrap(),
+        target
+    );
+    assert_eq!(
+        release::verified_cache(cache.path(), &release).unwrap(),
+        Some(target)
+    );
+}
+
+#[test]
+fn upgrades_and_uninstall_preserve_a_user_replacement() {
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let payload = temp.path().join("bundle");
+    let record = temp.path().join("installed.json");
+    game_dir(&game, GameRuntime::Linux);
+    bundle(&payload, GameRuntime::Linux);
+    install::install(&game, &payload, GameRuntime::Linux, "1", Some(&record)).unwrap();
+    let steam = game.join("steam_appid.txt");
+    write(&steam, "custom");
+    assert!(!records::created_of(&record, &game)
+        .unwrap()
+        .iter()
+        .any(|name| name == "steam_appid.txt"));
+    install::install(&game, &payload, GameRuntime::Linux, "2", Some(&record)).unwrap();
+    uninstall(
+        &game,
+        GameRuntime::Linux,
+        &records::created_of(&record, &game).unwrap(),
+        false,
+    );
+    assert_eq!(read(&steam), "custom");
+}
+
+#[test]
+fn record_failure_restores_previous_launcher_and_bundle() {
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let payload = temp.path().join("bundle");
+    game_dir(&game, GameRuntime::Linux);
+    bundle(&payload, GameRuntime::Linux);
+    install::install(&game, &payload, GameRuntime::Linux, "1", None).unwrap();
+    write(&payload.join("unix-launcher.sh"), "replacement");
+    write(&payload.join("StardewModdingAPI"), "new version");
+    let blocked = temp.path().join("blocked");
+    write(&blocked, "file instead of a directory");
+    let error = install::install(
+        &game,
+        &payload,
+        GameRuntime::Linux,
+        "2",
+        Some(&blocked.join("record.json")),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "smapiRecordFailed");
+    assert_eq!(read(&game.join("StardewValley")), SMAPI_LAUNCHER);
+    assert_eq!(
+        read(&game.join("StardewValley-original")),
+        ORIGINAL_LAUNCHER
+    );
+    assert_eq!(read(&game.join("StardewModdingAPI")), "smapi");
+}
+
+#[test]
+fn occupied_launcher_backup_stops_install_before_touching_the_game() {
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let payload = temp.path().join("bundle");
+    game_dir(&game, GameRuntime::Linux);
+    bundle(&payload, GameRuntime::Linux);
+    let user_file = game.join("StardewValley-original/keep");
+    write(&user_file, "original");
+    let error = install::install(&game, &payload, GameRuntime::Linux, "1", None).unwrap_err();
+    assert_eq!(error.code, "smapiInstallFailed");
+    assert_eq!(read(&user_file), "original");
+    assert_eq!(read(&game.join("StardewValley")), ORIGINAL_LAUNCHER);
+    assert!(!game.join("StardewModdingAPI").exists());
+}
+
+#[test]
+fn upgrading_a_v2_record_keeps_only_recognized_extra_files() {
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let record = temp.path().join("installed.json");
+    let steam = game.join("steam_appid.txt");
+    write(&steam, "413150");
+    write(&game.join("custom.txt"), "mine");
+    let key = fs::canonicalize(&game)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let legacy = serde_json::json!({
+        "version": 2,
+        "games": { (key): { "smapi_version": "1", "created": ["steam_appid.txt", "custom.txt"] } }
+    });
+    fs::write(&record, legacy.to_string()).unwrap();
+    records::remember(&record, &game, "2", &[]).unwrap();
+    assert_eq!(
+        records::created_of(&record, &game).unwrap(),
+        ["steam_appid.txt"]
+    );
+    write(&steam, "mine");
+    assert!(records::created_of(&record, &game).unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_settings_and_mod_roots_are_not_replaced_or_cleared() {
+    use std::os::unix::fs::symlink;
+    let temp = TempDir::new().unwrap();
+    let game = temp.path().join("game");
+    let payload = temp.path().join("bundle");
+    let outside = temp.path().join("external");
+    game_dir(&game, GameRuntime::Linux);
+    bundle(&payload, GameRuntime::Linux);
+    write(&outside.join("config.user.json"), "mine");
+    symlink(&outside, game.join("smapi-internal")).unwrap();
+    assert!(install::install(&game, &payload, GameRuntime::Linux, "1", None).is_err());
+    assert!(game.join("smapi-internal").is_symlink());
+    fs::remove_file(game.join("smapi-internal")).unwrap();
+    symlink(&outside, game.join("Mods")).unwrap();
+    write(&game.join("StardewModdingAPI"), "installed");
+    let options = UninstallOptions {
+        remove_mods: true,
+        created: vec![],
+    };
+    assert_eq!(
+        install::uninstall(&game, GameRuntime::Linux, &options)
+            .unwrap_err()
+            .code,
+        "modsUnreadable"
+    );
+    assert_eq!(read(&outside.join("config.user.json")), "mine");
+    assert!(game.join("StardewModdingAPI").exists());
 }

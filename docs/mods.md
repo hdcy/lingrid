@@ -25,20 +25,21 @@ src/features/nexus/   Nexus 浏览页面、nxm 安装入口，API key 设置
 
 ## Mod 扫描与启用停用
 
-- 扫描 `游戏目录/Mods` 的每个子目录，读取其中的 `manifest.json`（找不到时往下一层找，兼容把内容包在一层目录里的打包方式）。
+- 从 `游戏目录/Mods` 递归扫描分组，遇到 `manifest.json` 就把所在目录作为一条 Mod 记录，停止深入该目录。扫描和文件操作不跟随目录符号链接。
 - 字段按大小写不敏感读取（SMAPI 各版本拼写不一致）；`UpdateKeys` 里的 `Nexus:<id>` 会解析出来，用于「在 Nexus 打开」。
-- **停用 = 文件夹名加前导点**，这是 SMAPI 本身的约定（`folder.Name.StartsWith(".")` → `ModType.Ignored`）。启用即去掉该点。
-- `Mods/.cache`、`__MACOSX`、`.DS_Store` 以及没有 manifest 的点开头目录会被忽略；没有 manifest 的普通目录仍会列出，标记为「无清单文件」（XNB Mod 和内容包就是这种）。
-- 改名时如果目标名已被占用，操作会被拒绝而不是覆盖；删除接受带点或不带点的名字，并拒绝任何包含路径分隔符或 `..` 的输入。
+- 合并 `Dependencies` 中的必需项与 `ContentPackFor.UniqueID`，按 ID 忽略大小写去重。`IsRequired` 默认为 `true`。没有安装的前置标「缺少前置」，只有停用副本的标「前置已停用」。多个启用副本使用相同 ID 时会提示冲突。可选依赖不提示，暂不校验最低版本。
+- 停用时给 Mod 目录名加前导点，启用时去掉前导点。父目录名以点开头时，整个分组都处于停用状态，无法单独启用子项。
+- 忽略 `.cache`、`__MACOSX`、`.DS_Store` 和无清单的隐藏目录。顶层普通目录内没有任何清单时仍会列出，但不提供启停操作。
+- 启停和删除使用真实路径 `modPath` 和清单 ID `uniqueId`。后端重新扫描所选游戏，路径或 ID 不匹配即停止。改名遇到已占用的目标也会停止。
 
 ## 从压缩包安装
 
-- 只支持 zip（Nexus 上 Stardew Mod 的主流格式）；解压到临时目录后，按 `manifest.json` 定位 Mod 根，一层或两层目录都能识别。
-- **一个包可以包含多个 Mod**，会全部安装。
-- 文件夹名取包内的目录名；如果 Mod 直接位于包根，则用压缩包文件名。名字会清洗非法字符，并去掉前导点——否则装进去就是禁用状态。
-- 目标文件夹已存在时报错（`modFolderTaken`）而不是覆盖，避免悄悄丢掉用户对旧版本所做的修改。
+- 只支持 zip。在游戏目录内的临时目录中流式解压，最多 100000 个条目，单文件上限 2 GiB，清单上限 1 MiB，解压总量上限 8 GiB。
+- 同一个包内的所有 Mod 先一起检查，再逐个移动到 `Mods`。移动失败时撤销本批已完成的移动，无法撤销的路径会列在技术详情中。
+- 单个 Mod 沿用外层目录名。多个 Mod 共用包装目录时分别用各自的清单目录名。清单位于包根时，本地安装取压缩包文件名，Nexus 安装取 `UniqueID`。目录名会清洗非法字符并去掉前导点。
+- 目标已存在或包内多个目录清洗后重名时，返回 `modFolderTaken`。包内重名检查忽略大小写。
 - 安装前先校验每个 `manifest.json`：`Name`、`Author`、`Version`、`UniqueID` 缺一不可（字段名大小写不敏感，`Version` 可以是字符串或对象），否则报 `modManifestInvalid`。SMAPI 会拒绝加载清单损坏的 Mod，提前拦住比装完再报错更好。
-- 同一个 `UniqueID` 已在 `Mods` 中存在（不论启用与否），或同一个包里出现两次时，报 `modDuplicate` —— SMAPI 遇到重复 ID 会直接跳过重复的那个，用户很难看出原因。目录名相同仍优先报 `modFolderTaken`，因为「删掉旧版本」是更直接的解法。
+- 同一个 `UniqueID` 已在 `Mods` 中存在（不论启用与否），或同一个包里出现两次时，返回 `modDuplicate`。
 - 解压会拒绝绝对路径、`..` 穿越与符号链接条目。
 
 ## Nexus 集成
@@ -105,11 +106,11 @@ Mod Organizer 2 的源码显示它拦截 `nxm://` 协议并把链接交给自己
 
 - `tauri-plugin-deep-link` 声明并注册 `nxm` scheme（`tauri.conf.json` 的 `plugins.deep-link.desktop.schemes`）；
 - `tauri-plugin-single-instance`（启用 `deep-link` feature）**必须最先注册**——浏览器启动的是**第二个进程**，它把参数交给已在运行的实例而不是再开一个窗口；回调里顺带把主窗口带到前台；
-- Rust 侧通过 `on_open_url`（运行中收到的链接）与 `get_current`（应用就是被链接启动的情况）把 URL 转发成 `nxm://received` 事件，前端收下后装进当前选中的游戏目录。
+- Rust 将 `on_open_url` 和 `get_current` 收到的链接暂存在内存中。`nxm://received` 仅通知前端有新链接。前端先注册监听，再调用 `take_nxm_links` 领取启动链接，后续收到通知时再次领取。
 
 启动时还会调用 `register_all()` **在运行时注册**一次，所以从源码运行的二进制、开发模式或 AppImage 也能认领协议，不必先做成安装包。注册失败只打印一行日志，不影响应用启动。
 
-游戏未选择时链接不会被丢掉：界面报 `nexusNeedsGame`，提示先选目录再点一次。
+若游戏尚未选定，链接会等到选定目录再处理。搜索或安装期间收到的链接排队并去重。已关联目录的链接要等切回该目录才会继续，退出应用会清空队列。
 
 **已知限制**：
 
@@ -145,13 +146,14 @@ Mod Organizer 2 的源码显示它拦截 `nxm://` 协议并把链接交给自己
 | 命令 | 输入 | 返回 |
 | --- | --- | --- |
 | `list_mods` | `{ path }` | `InstalledMod[]` |
-| `set_mod_enabled` | `{ path, folder, enabled }` | 无 |
-| `remove_mod` | `{ path, folder }` | 无 |
+| `set_mod_enabled` | `{ path, modPath, uniqueId, enabled }` | 无 |
+| `remove_mod` | `{ path, modPath, uniqueId }` | 无 |
 | `pick_mod_archive` | 无 | 路径或取消时的 `null` |
 | `install_mod` | `{ path, archive }` | `{ folders }` |
 | `search_nexus_mods` | `{ query }` | `NexusModSummary[]` |
 | `nexus_api_key_status` | 无 | `boolean` |
 | `set_nexus_api_key` | `{ key }` | 无 |
+| `take_nxm_links` | 无 | `string[]` |
 | `install_mod_from_nxm` | `{ path, url }` | `{ folders }` |
 
 新增错误码：`modsUnreadable`、`modArchiveUnreadable`、`modArchiveInvalid`、`modInstallFailed`、`modFolderTaken`、`modFolderInvalid`、`modNotFound`、`modRenameFailed`、`modRemoveFailed`、`nexusUnavailable`、`nexusQueryFailed`、`nexusKeyMissing`、`nexusKeyNotSaved`、`nexusDownloadDenied`、`nxmInvalid`、`nxmUnsupportedGame`。

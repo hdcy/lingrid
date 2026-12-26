@@ -1,3 +1,4 @@
+use std::sync::{Mutex, MutexGuard};
 use tauri::{Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -7,8 +8,55 @@ mod mods;
 mod nexus;
 mod smapi;
 
+// Local installs, Nexus downloads and SMAPI run on independent workers. Keep the
+// final filesystem checks and the corresponding mutations together, outside network I/O.
+fn game_files() -> MutexGuard<'static, ()> {
+    static FILES: Mutex<()> = Mutex::new(());
+    FILES.lock().unwrap_or_else(|err| err.into_inner())
+}
+
 /// Event the frontend listens on when the system hands us an `nxm://` link.
 const NXM_EVENT: &str = "nxm://received";
+
+// The webview may not have a listener during setup. Keep download URLs in
+// memory until it asks for them, and only broadcast a wake-up event.
+#[derive(Default)]
+struct PendingLinks(Mutex<Vec<String>>);
+
+impl PendingLinks {
+    fn enqueue(&self, urls: Vec<tauri::Url>) {
+        let mut pending = self.0.lock().unwrap_or_else(|err| err.into_inner());
+        for url in urls {
+            if url.scheme() == "nxm" && !pending.iter().any(|item| item == url.as_str()) {
+                pending.push(url.into());
+            }
+        }
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|err| err.into_inner()))
+    }
+}
+
+#[tauri::command]
+fn take_nxm_links(links: tauri::State<'_, PendingLinks>) -> Vec<String> {
+    links.take()
+}
+
+#[test]
+fn startup_and_runtime_links_are_delivered_once_in_order() {
+    let links = PendingLinks::default();
+    let first = "nxm://stardewvalley/mods/1/files/2";
+    let second = "nxm://stardewvalley/mods/3/files/4";
+    links.enqueue(vec![first.parse().unwrap()]);
+    links.enqueue(vec![
+        first.parse().unwrap(),
+        second.parse().unwrap(),
+        "https://example.com".parse().unwrap(),
+    ]);
+    assert_eq!(links.take(), [first, second]);
+    assert!(links.take().is_empty());
+}
 
 /// Work around WebKitGTK's DMA-BUF renderer on NVIDIA.
 ///
@@ -30,6 +78,7 @@ pub fn run() {
     apply_linux_graphics_fallbacks();
 
     tauri::Builder::default()
+        .manage(PendingLinks::default())
         // Registered first on purpose: a second launch (which is what a browser does when
         // the user clicks "Mod Manager Download") hands its arguments to the running
         // instance instead of starting a second copy.
@@ -46,9 +95,8 @@ pub fn run() {
             let handle = app.handle().clone();
             // Links that arrive while the app is running are delivered as an event.
             app.deep_link().on_open_url(move |event| {
-                for url in event.urls() {
-                    let _ = handle.emit(NXM_EVENT, url.to_string());
-                }
+                handle.state::<PendingLinks>().enqueue(event.urls());
+                let _ = handle.emit(NXM_EVENT, ());
             });
             // Registering at runtime makes the scheme work for a running-from-source or
             // AppImage build too, not just an installed package. Failing here must not
@@ -59,13 +107,13 @@ pub fn run() {
             }
             // A link that *started* the app arrives as a command-line argument instead.
             if let Ok(Some(urls)) = app.deep_link().get_current() {
-                for url in urls {
-                    let _ = app.emit(NXM_EVENT, url.to_string());
-                }
+                app.state::<PendingLinks>().enqueue(urls);
+                let _ = app.emit(NXM_EVENT, ());
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            take_nxm_links,
             game::commands::discover_game_installations,
             game::commands::validate_game_directory,
             game::commands::pick_game_directory,

@@ -36,15 +36,14 @@ src/features/smapi/
 与官方 `InteractiveInstaller` 的安装步骤对齐，每一步都会上报进度：
 
 1. `release`：查询最新稳定发行版。
-2. `download`：下载到缓存目录（已有缓存则跳过，标记为 `cached`）；期间持续上报已下载字节数与总量。
-3. `verify`：按 `digest` 校验 SHA-256；缓存里的文件同样重新校验，被截断或改动会被拒绝。发行版没有 `digest` 时报 `smapiDigestMissing` 并中止（`Pathoschild/SMAPI` 4.x 起都会提供）。
+2. `download` 将安装包写入缓存目录中的临时文件，持续上报下载进度。已有缓存通过校验时跳过下载，校验不匹配时删除坏缓存并重新下载。
+3. `verify` 按发行版的 `digest` 校验 SHA-256，验证通过后才将新下载的文件移入正式缓存。缺少 `digest` 时返回 `smapiDigestMissing` 并停止安装。
 4. `extract`：从安装器包中取出本平台负载并解包到临时目录。
 5. `install`：
    - 校验目标确实是游戏目录（复用目录校验），并要求存在 `Stardew Valley.deps.json`；
-   - 读取（保留）`smapi-internal/config.user.json` 中的用户设置；
+   - 预先核对内置 Mod 目标目录的清单 ID，无法确认归属时返回 `smapiModConflict`。若存在 `smapi-internal/config.user.json` 则先读取用户设置，读取失败时中止安装。
    - 把本次可能改动的每个路径**移动**到游戏目录内的临时目录（不复制，同盘 rename 是原子且不占额外空间），用于失败回滚；
-   - 记录**本次新建的路径**（安装前不存在的相对路径），供卸载时精确清理；
-   - 清理上一次安装写入的文件（更新场景）；
+   - 保留原有的 `steam_appid.txt`。升级继承仍由应用管理的路径，安装记录写入失败也会触发回滚。
    - 复制负载顶层条目到游戏目录（`Mods` 单独处理，`mcs` 为 macOS 符号链接，跳过）；
    - **仅 Linux**：`StardewValley` 备份为 `StardewValley-original`，`unix-launcher.sh` 就位为 `StardewValley`，并给 `StardewValley` 与 `StardewModdingAPI` 置可执行位（zip 不保留权限位）；
    - 由游戏自带的 `Stardew Valley.deps.json` 生成 `StardewModdingAPI.deps.json`（SMAPI 靠它解析 `libSkiaSharp` 等原生库）；
@@ -57,7 +56,7 @@ src/features/smapi/
 1. **恢复启动器**：Linux 上把 `StardewValley-original` 换回 `StardewValley`。
 2. **本实现管理的文件**：`StardewModdingAPI*`、`smapi-internal/`、`Mods/.cache` 等。
 3. **捆绑 Mod**：按 manifest 的唯一 ID 识别 `Mods/SaveBackup`、`Mods/ConsoleCommands` 后删除 —— 用 ID 而不是目录名匹配，用户自己装的同名目录不会被误删。
-4. **安装时新建的路径**：来自安装记录，例如游戏本身没有的 `steam_appid.txt`。**目录只在其为空时删除**，因此即使用户后来往里放了东西也不会被带走。
+4. **安装时新建的其他路径**来自安装记录，例如游戏本身没有的 `steam_appid.txt`。删除文件前核对内容摘要，已被用户替换的文件会保留，目录仅在为空时删除。
 
 另外可选（界面上的复选框，默认关闭）：
 
@@ -130,7 +129,7 @@ SMAPI 每次运行游戏都会重写一份日志，位置在游戏**用户目录
 - 存在性检测按游戏运行时判断 `StardewModdingAPI.exe`（Windows）或 `StardewModdingAPI`（Linux）。
 - 版本只在**由本应用安装**时已知，来源是应用数据目录中的安装记录 `smapi/installed.json`。
 - 手动安装、或用官方安装器升级过的 SMAPI 会显示为「版本未知」。本实现不解析程序集版本，也不据此声称兼容性。
-- 记录格式当前为版本 2（新增 `created` 路径列表）；版本 1 的旧记录仍可读取，只是卸载时少清理一部分路径。
+- 记录格式为版本 3，使用 `hashes` 保存新建文件的内容摘要。仍可读取版本 1 和 2。旧记录缺少摘要时，只识别内容为游戏 ID 的 `steam_appid.txt` 和空目录。
 - 关闭再打开应用不会丢失记录；记录损坏时退化为「版本未知」，不会阻止安装。
 
 ## 范围与已知限制
@@ -142,8 +141,8 @@ SMAPI 每次运行游戏都会重写一份日志，位置在游戏**用户目录
 - 进度按网络读取节流上报，没有做断点续传：中断的下载会从头开始。
 - 步骤日志只保留在本次会话的内存中，重启应用后不再显示。
 - 卸载只清理本实现知道的东西；用官方安装器装过的 SMAPI 残留（例如老版本文件）不会被本实现识别。
-- 回滚是把安装前移动走的原文件移回；如果回滚本身也失败（例如权限突然变化），返回的错误详情会同时带上原始失败与回滚失败，不会掩盖前者。
-- 应用在安装过程中被强杀时，游戏目录里可能留下 `.lingrid-install-*` 临时目录：里面是安装前的原文件，可手工移回原位。正常成功或失败的安装都会删掉它。
+- 回滚会逐项尝试恢复原文件。若恢复不完整，返回 `smapiRollbackIncomplete`，技术详情中列出备份路径和失败项。
+- 安装成功或完整回滚后清理 `.lingrid-install-*`。若安装被中断或恢复失败，该目录内的原件按游戏目录的相对路径保留，可按原路径手工恢复。
 
 ## 接口
 

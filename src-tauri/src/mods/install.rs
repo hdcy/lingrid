@@ -2,62 +2,141 @@ use super::{model::InstalledModsReport, scan};
 use crate::error::AppError;
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
 };
 use zip::ZipArchive;
 
-/// Install every mod found in an archive into the game's `Mods` folder.
-///
-/// An archive usually holds one mod, but packs with several mods exist, and the content
-/// is often wrapped in an extra directory. Each mod is located by its `manifest.json`.
-///
-/// Every manifest is validated and checked against the mods already installed before any
-/// file is written: SMAPI refuses to load a mod with a broken manifest, and it aborts the
-/// whole load when two folders declare the same `UniqueID`.
-pub fn install(game_dir: &Path, archive: &Path) -> Result<InstalledModsReport, AppError> {
-    let mods_dir = game_dir.join("Mods");
-    fs::create_dir_all(&mods_dir).map_err(|e| AppError::with_detail("modsUnreadable", e))?;
-    let workspace =
-        tempfile::tempdir().map_err(|e| AppError::with_detail("modInstallFailed", e))?;
-    extract(archive, workspace.path())?;
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_EXPANDED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_ENTRIES: usize = 100_000;
 
-    let roots = find_mod_roots(workspace.path())?;
+pub fn install(game_dir: &Path, archive: &Path) -> Result<InstalledModsReport, AppError> {
+    install_archive(
+        game_dir,
+        archive,
+        archive.file_stem().and_then(|name| name.to_str()),
+    )
+}
+
+/// Nexus uses a temporary filename. A manifest at the ZIP root must use the mod's ID.
+pub fn install_nexus(game_dir: &Path, archive: &Path) -> Result<InstalledModsReport, AppError> {
+    install_archive(game_dir, archive, None)
+}
+
+fn install_error(e: std::io::Error) -> AppError {
+    AppError::with_detail("modInstallFailed", e)
+}
+
+fn install_archive(
+    game_dir: &Path,
+    archive: &Path,
+    root_name: Option<&str>,
+) -> Result<InstalledModsReport, AppError> {
+    // Stage outside Mods on the game's filesystem so complete roots can be renamed.
+    let workspace = tempfile::Builder::new()
+        .prefix(".lingrid-mod-")
+        .tempdir_in(game_dir)
+        .map_err(install_error)?;
+    let payload = workspace.path().join("payload");
+    fs::create_dir(&payload).map_err(install_error)?;
+    extract(archive, &payload)?;
+    let roots = scan::manifest_roots(&payload)
+        .map_err(|e| AppError::with_detail("modArchiveInvalid", e))?;
     if roots.is_empty() {
         return Err(AppError::new("modArchiveInvalid"));
     }
 
-    // Nothing is written until every target has been checked, so a half-install cannot
-    // happen because the third of five mods collided.
-    let installed: BTreeSet<String> = scan::scan(game_dir)?
+    // Keep a single mod's outer wrapper name. If multiple mods share that wrapper
+    // use each manifest's own directory instead.
+    let mut wrappers = BTreeMap::new();
+    for root in &roots {
+        if let Some(first) = root.strip_prefix(&payload).unwrap().iter().next() {
+            *wrappers.entry(first).or_insert(0usize) += 1;
+        }
+    }
+    let mods_dir = game_dir.join("Mods");
+    let _guard = crate::game_files();
+    let mut ids: BTreeSet<String> = scan::scan(game_dir)?
         .into_iter()
-        .filter_map(|installed| installed.unique_id)
+        .filter_map(|item| item.unique_id)
         .map(|id| id.to_lowercase())
         .collect();
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut folders = BTreeSet::new();
     let mut planned = Vec::new();
-    for root in roots {
-        let unique_id = manifest_unique_id(&root)?;
-        let folder = folder_name(&root, workspace.path(), archive)?;
-        let dest = mods_dir.join(&folder);
-        // A same-named folder is the more actionable problem ("remove the old version").
-        if dest.exists() {
+    for root in &roots {
+        let id = manifest_unique_id(root)?;
+        let name = match root.strip_prefix(&payload).unwrap().iter().next() {
+            None => root_name.unwrap_or(&id),
+            Some(first) if wrappers[first] == 1 => first.to_str().unwrap_or_default(),
+            Some(_) => root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default(),
+        };
+        let folder = sanitize(name)
+            .filter(|name| !scan::ignored(name))
+            .ok_or_else(|| AppError::new("modArchiveInvalid"))?;
+        if !folders.insert(folder.to_lowercase()) {
             return Err(AppError::with_detail("modFolderTaken", folder));
         }
-        let key = unique_id.to_lowercase();
-        if installed.contains(&key) || !seen.insert(key) {
-            return Err(AppError::with_detail("modDuplicate", unique_id));
+        let dest = mods_dir.join(&folder);
+        vacant(&dest)?;
+        if !ids.insert(id.to_lowercase()) {
+            return Err(AppError::with_detail("modDuplicate", id));
         }
-        planned.push((root, folder, dest));
+        planned.push((root.clone(), dest));
     }
-    let mut folders = Vec::new();
-    for (root, folder, dest) in planned {
-        copy_entry(&root, &dest)?;
-        folders.push(folder);
+    let existed = mods_dir.is_dir();
+    if !existed {
+        fs::create_dir(&mods_dir).map_err(install_error)?;
     }
-    Ok(InstalledModsReport { folders })
+    if let Err(error) = commit(&planned) {
+        if !existed {
+            let _ = fs::remove_dir(&mods_dir);
+        }
+        return Err(error);
+    }
+    Ok(InstalledModsReport {
+        folders: planned
+            .iter()
+            .map(|(_, dest)| dest.file_name().unwrap().to_string_lossy().into_owned())
+            .collect(),
+    })
+}
+
+fn vacant(dest: &Path) -> Result<(), AppError> {
+    match fs::symlink_metadata(dest) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(install_error(e)),
+        Ok(_) => Err(AppError::with_detail("modFolderTaken", dest.display())),
+    }
+}
+
+/// If a later move fails, move only this batch's completed entries back into staging.
+fn commit(planned: &[(PathBuf, PathBuf)]) -> Result<(), AppError> {
+    for (index, (source, dest)) in planned.iter().enumerate() {
+        let moved = vacant(dest).and_then(|_| fs::rename(source, dest).map_err(install_error));
+        if let Err(error) = moved {
+            let mut remaining = Vec::new();
+            for (source, dest) in planned[..index].iter().rev() {
+                if let Err(e) = fs::rename(dest, source) {
+                    remaining.push(format!("{}: {e}", dest.display()));
+                }
+            }
+            return if remaining.is_empty() {
+                Err(error)
+            } else {
+                Err(AppError::with_detail(
+                    "modRollbackIncomplete",
+                    remaining.join("\n"),
+                ))
+            };
+        }
+    }
+    Ok(())
 }
 
 /// Read a mod's `manifest.json` and check the fields SMAPI requires.
@@ -108,33 +187,18 @@ fn manifest_unique_id(root: &Path) -> Result<String, AppError> {
         .ok_or_else(|| AppError::with_detail("modManifestInvalid", path.display()))
 }
 
-/// Copy a folder tree out of the temporary extraction into `Mods`.
-fn copy_entry(source: &Path, dest: &Path) -> Result<(), AppError> {
-    let failure = |e: std::io::Error| AppError::with_detail("modInstallFailed", e);
-    if source.is_dir() {
-        fs::create_dir_all(dest).map_err(failure)?;
-        for entry in fs::read_dir(source).map_err(failure)? {
-            let entry = entry.map_err(failure)?;
-            copy_entry(&entry.path(), &dest.join(entry.file_name()))?;
-        }
-        Ok(())
-    } else {
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(failure)?;
-        }
-        fs::copy(source, dest).map_err(failure)?;
-        Ok(())
-    }
-}
-
 /// Extract an archive, rejecting entries that escape the destination or are symlinks.
 fn extract(archive: &Path, dest: &Path) -> Result<(), AppError> {
     let file =
         fs::File::open(archive).map_err(|e| AppError::with_detail("modArchiveUnreadable", e))?;
     let mut zip =
         ZipArchive::new(file).map_err(|e| AppError::with_detail("modArchiveInvalid", e))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(AppError::new("modArchiveLimit"));
+    }
+    let mut remaining = MAX_EXPANDED_BYTES;
     for index in 0..zip.len() {
-        let mut entry = zip
+        let entry = zip
             .by_index(index)
             .map_err(|e| AppError::with_detail("modArchiveInvalid", e))?;
         let Some(relative) = entry.enclosed_name() else {
@@ -158,66 +222,28 @@ fn extract(archive: &Path, dest: &Path) -> Result<(), AppError> {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| AppError::with_detail("modInstallFailed", e))?;
         }
-        let mut file =
-            fs::File::create(&target).map_err(|e| AppError::with_detail("modInstallFailed", e))?;
-        let mut buffer = Vec::new();
-        entry
-            .read_to_end(&mut buffer)
+        let limit = if target
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("manifest.json"))
+        {
+            scan::MAX_MANIFEST_BYTES
+        } else {
+            MAX_FILE_BYTES
+        }
+        .min(remaining);
+        if entry.size() > limit {
+            return Err(AppError::new("modArchiveLimit"));
+        }
+        let mut file = fs::File::create_new(&target).map_err(install_error)?;
+        // Count actual output as well as checking the sizes advertised by the archive.
+        let written = std::io::copy(&mut entry.take(limit + 1), &mut file)
             .map_err(|e| AppError::with_detail("modArchiveInvalid", e))?;
-        std::io::Write::write_all(&mut file, &buffer)
-            .map_err(|e| AppError::with_detail("modInstallFailed", e))?;
+        if written > limit {
+            return Err(AppError::new("modArchiveLimit"));
+        }
+        remaining -= written;
     }
     Ok(())
-}
-
-/// Directories holding a `manifest.json`, looking at most two levels deep.
-fn find_mod_roots(dir: &Path) -> Result<Vec<PathBuf>, AppError> {
-    if dir.join("manifest.json").is_file() {
-        return Ok(vec![dir.to_path_buf()]);
-    }
-    let failure = |e: std::io::Error| AppError::with_detail("modArchiveInvalid", e);
-    let mut roots = Vec::new();
-    for entry in fs::read_dir(dir).map_err(failure)? {
-        let entry = entry.map_err(failure)?;
-        if !entry.file_type().map_err(failure)?.is_dir() {
-            continue;
-        }
-        let path = entry.path();
-        if path.join("manifest.json").is_file() {
-            roots.push(path);
-            continue;
-        }
-        for nested in fs::read_dir(&path).map_err(failure)? {
-            let nested = nested.map_err(failure)?;
-            if nested.file_type().map_err(failure)?.is_dir()
-                && nested.path().join("manifest.json").is_file()
-            {
-                roots.push(nested.path());
-            }
-        }
-    }
-    roots.sort();
-    Ok(roots)
-}
-
-/// Folder to create inside `Mods`.
-///
-/// The archive's own directory name wins, so a pack keeps the layout its author chose;
-/// when the mod sits at the archive root, the file name is used instead. Nexus file names
-/// carry versions and dots, so the result is sanitised into a plain, enabled name.
-fn folder_name(root: &Path, workspace: &Path, archive: &Path) -> Result<String, AppError> {
-    let from_archive = root
-        .strip_prefix(workspace)
-        .ok()
-        .and_then(|relative| relative.components().next())
-        .and_then(|part| part.as_os_str().to_str())
-        .map(str::to_owned);
-    let fallback = archive
-        .file_stem()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    sanitize(from_archive.as_deref().unwrap_or(&fallback))
-        .ok_or_else(|| AppError::with_detail("modArchiveInvalid", "unnamed mod"))
 }
 
 /// Turn an archive name into a folder name SMAPI will load.
@@ -227,6 +253,23 @@ fn sanitize(name: &str) -> Option<String> {
         .map(|c| if r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
         .collect();
     // A leading dot would disable the mod the moment it is installed.
-    let trimmed = cleaned.trim().trim_start_matches('.').trim();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+#[test]
+fn failed_batch_restores_earlier_moves_and_keeps_existing_files() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let stage = temp.path().join("staging");
+    let mods = temp.path().join("Mods");
+    let plan = ["Alpha", "Beta"].map(|name| (stage.join(name), mods.join(name)));
+    for (source, _) in &plan {
+        fs::create_dir_all(source).unwrap();
+    }
+    fs::create_dir_all(mods.join("Beta")).unwrap();
+    fs::write(mods.join("Beta/keep"), b"user").unwrap();
+    assert_eq!(commit(&plan).unwrap_err().code, "modFolderTaken");
+    assert!(stage.join("Alpha").is_dir());
+    assert!(!mods.join("Alpha").exists());
+    assert_eq!(fs::read(mods.join("Beta/keep")).unwrap(), b"user");
 }
