@@ -1,20 +1,41 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, onDeactivated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
 import { openExternal } from '../../shared/ipc';
 import AppConfirm from '../../shared/AppConfirm.vue';
 import AppIcon from '../../shared/AppIcon.vue';
 import AppProgress from '../../shared/AppProgress.vue';
 import { useGameStore } from '../game/store';
+import { useNexusStore } from '../nexus/store';
 import { useModsStore, type ModRow } from './store';
+import { dependencySearchTerm } from './types';
 
 const { t, te, locale } = useI18n();
 const game = useGameStore();
 const mods = useModsStore();
+const nexus = useNexusStore();
+const router = useRouter();
 const errorText = (code: string) => t(te(`errors.${code}`) ? `errors.${code}` : 'errors.unexpected');
 
 const onlyUpdates = ref(false);
 watch(() => mods.updatable.length, count => { if (!count) onlyUpdates.value = false; });
+
+// WebKit forgets the intrinsic sizes of skipped cards when KeepAlive detaches
+// the list. Retain heights only for cards that actually came into view.
+const visibleCards = new WeakSet<HTMLElement>();
+function rememberCardHeight(event: ContentVisibilityAutoStateChangeEvent) {
+  const card = event.target;
+  if (!(card instanceof HTMLElement) || !card.classList.contains('mod-card')) return;
+  if (!event.skipped) {
+    visibleCards.add(card);
+    return;
+  }
+  if (!visibleCards.delete(card) || !card.isConnected) return;
+  const style = getComputedStyle(card);
+  const height = card.clientHeight - parseFloat(style.paddingBlockStart) - parseFloat(style.paddingBlockEnd);
+  if (height > 0) card.style.setProperty('--card-height', height + 'px');
+}
 
 function refresh() {
   void mods.refresh(game.selectedPath, true);
@@ -25,10 +46,10 @@ function install() {
   if (path) void mods.install(path);
 }
 
-function toggle(event: Event, mod: ModRow) {
+function setEnabled(mod: ModRow, enabled: boolean, event?: Event) {
   // Keep the thumb at its confirmed position until the filesystem scan returns.
-  (event.currentTarget as HTMLInputElement).checked = mod.enabled;
-  if (game.selectedPath) void mods.setEnabled(game.selectedPath, mod, !mod.enabled);
+  if (event) (event.currentTarget as HTMLInputElement).checked = mod.enabled;
+  if (game.selectedPath) void mods.setEnabled(game.selectedPath, mod, enabled);
 }
 
 function confirmRemove() {
@@ -36,9 +57,32 @@ function confirmRemove() {
   if (target && game.selectedPath === target.game) void mods.remove(target.game, target.mod);
 }
 
-/** Keep a long dependency list from stretching the card header. */
-function dependencyLabel(ids: string[]): string {
-  return ids.length <= 2 ? ids.join(', ') : `${ids.slice(0, 2).join(', ')} +${ids.length - 2}`;
+let visit = 0;
+onDeactivated(() => { visit++; });
+
+// Invalidate memoized cards with missing dependencies only when their actions change.
+const missingActions = computed(() => ({
+  resolving: mods.resolvingDependency,
+  pages: mods.dependencyPages,
+  busy: !!mods.resolvingDependency || nexus.busy,
+}));
+
+function disabledCopies(id: string) {
+  return mods.disabledById.get(id.toLowerCase()) ?? [];
+}
+
+function dependencyAction(id: string) {
+  const key = id.toLowerCase();
+  if (missingActions.value.resolving === key) return t('nexus.searching');
+  return t(missingActions.value.pages.get(key) === null ? 'mods.searchDependency' : 'mods.getDependency');
+}
+
+async function getDependency(id: string) {
+  const current = visit;
+  const page = await mods.findDependency(id);
+  if (current !== visit || page === undefined) return;
+  if (page) openPage(page);
+  else if (!nexus.busy) await router.push({ name: 'nexus', query: { dependency: dependencySearchTerm(id) } });
 }
 
 function openPage(url: string) {
@@ -94,10 +138,12 @@ function openPage(url: string) {
       <details v-if="mods.error.detail"><summary>{{ t('diagnostics') }}</summary><pre>{{ mods.error.detail }}</pre></details>
     </div>
 
-    <fieldset v-if="mods.mods.length" class="mod-list" :disabled="mods.busy" :aria-label="t('mods.title')">
+    <fieldset v-if="mods.mods.length" class="mod-list" :disabled="mods.busy" :aria-label="t('mods.title')"
+      @contentvisibilityautostatechange.capture="rememberCardHeight">
       <TransitionGroup name="card" :css="mods.mods.length <= 100">
         <article v-for="mod in onlyUpdates ? mods.updatable : mods.mods" :key="mod.rowId"
-          v-memo="[mod, mod.update, locale]" class="panel mod-card" :class="{ off: !mod.enabled }">
+          v-memo="[mod, mod.update, locale, mod.disabledDependencies.length && mods.disabledById,
+            mod.missingDependencies.length && missingActions]" class="panel mod-card" :class="{ off: !mod.enabled }">
           <div class="mod-header">
             <span class="mod-mark"><AppIcon name="mods" /></span>
             <div class="card-heading">
@@ -115,19 +161,29 @@ function openPage(url: string) {
             </div>
             <input v-if="!mod.disabledByParent && !mod.manifestMissing" type="checkbox" role="switch"
               :checked="mod.enabled" :aria-label="mod.name" :title="t(mod.enabled ? 'mods.disable' : 'mods.enable')"
-              @change="toggle($event, mod)" />
+              @change="setEnabled(mod, !mod.enabled, $event)" />
           </div>
-          <div v-if="mod.missingDependencies.length || mod.disabledDependencies.length" class="badges dependency" role="status">
-            <span
-              v-if="mod.missingDependencies.length"
-              class="badge badge-warn"
-              :title="mod.missingDependencies.join(', ')"
-            >{{ t('mods.missingDependency', { ids: dependencyLabel(mod.missingDependencies) }) }}</span>
-            <span
-              v-if="mod.disabledDependencies.length"
-              class="badge badge-warn"
-              :title="mod.disabledDependencies.join(', ')"
-            >{{ t('mods.disabledDependency', { ids: dependencyLabel(mod.disabledDependencies) }) }}</span>
+          <div v-if="mod.missingDependencies.length || mod.disabledDependencies.length" class="badges dependency">
+            <div v-for="id in mod.missingDependencies" :key="id" class="dependency-row">
+              <span class="badge badge-warn">{{ t('mods.missingDependency', { ids: id }) }}</span>
+              <button :disabled="missingActions.busy" :aria-label="`${dependencyAction(id)} ${id}`"
+                @click="getDependency(id)">
+                {{ dependencyAction(id) }}
+                <AppIcon :name="missingActions.pages.get(id.toLowerCase()) === null ? 'search' : 'arrow'" />
+              </button>
+            </div>
+            <template v-for="id in mod.disabledDependencies" :key="id">
+              <div v-for="copy in disabledCopies(id)" :key="copy.rowId" class="dependency-row">
+                <span class="badge badge-warn">
+                  {{ t('mods.disabledDependency', { ids: id }) }}
+                  <span v-if="disabledCopies(id).length > 1" dir="ltr">{{ copy.path }}</span>
+                </span>
+                <span v-if="copy.disabledByParent" class="muted small">{{ t('mods.parentDisabled') }}</span>
+                <button v-else :aria-label="`${t('mods.enable')} ${copy.name} ${copy.path}`" @click="setEnabled(copy, true)">
+                  <AppIcon name="check" />{{ t('mods.enable') }}
+                </button>
+              </div>
+            </template>
           </div>
           <p v-if="mod.author" class="muted small">{{ t('mods.by', { author: mod.author }) }}</p>
           <p v-if="mod.description" class="small">{{ mod.description }}</p>
@@ -161,7 +217,7 @@ function openPage(url: string) {
 .mod-list { min-width: 0; padding: 0; margin: 0; border: 0; }
 .mod-card {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 144px;
+  contain-intrinsic-block-size: auto var(--card-height, 144px);
   padding-block: var(--space-4);
   overflow-wrap: anywhere;
 }
@@ -185,6 +241,20 @@ function openPage(url: string) {
 .card-footer .game-path { flex: 1 1 200px; margin: 0; }
 .results, .dependency { animation: appear var(--duration-page) var(--ease-standard); }
 .dependency, .results .badges { margin-top: var(--space-3); }
+.dependency-row { display: flex; align-items: center; gap: var(--space-1); max-width: 100%; }
+.dependency-row .badge { min-width: 0; }
+.dependency-row .badge span { display: block; }
+.dependency-row button {
+  flex: none;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  gap: var(--space-1);
+  border: 0;
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.dependency-row button:enabled:hover { background: var(--accent-soft); }
+.dependency-row svg { width: 16px; height: 16px; }
 .check-button.checking { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); opacity: 1; }
 .check-button.checking svg { animation: appear var(--duration-page) var(--ease-spatial); }
 .card-move { transition: transform var(--duration-page) var(--ease-standard); }

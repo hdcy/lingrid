@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { nextTick, onActivated, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRoute } from 'vue-router';
 import { openExternal } from '../../shared/ipc';
 import AppField from '../../shared/AppField.vue';
 import AppIcon from '../../shared/AppIcon.vue';
@@ -11,6 +12,7 @@ import { useNexusStore } from './store';
 const { t, te } = useI18n();
 const game = useGameStore();
 const nexus = useNexusStore();
+const route = useRoute();
 const query = ref('');
 const nxmUrl = ref('');
 const errorText = (code: string) => t(te(`errors.${code}`) ? `errors.${code}` : 'errors.unexpected');
@@ -21,6 +23,18 @@ void nexus.loadKeyStatus();
 function search() {
   void nexus.search(query.value);
 }
+
+// KeepAlive reuses this page, including its old results and scroll position.
+onActivated(async () => {
+  const term = route.query.dependency;
+  if (typeof term !== 'string' || nexus.busy) return;
+  query.value = term;
+  nexus.results = [];
+  nexus.searched = false;
+  if (term) search();
+  await nextTick();
+  document.getElementById('nexus-query')?.scrollIntoView({ block: 'center' });
+});
 
 function open(url: string) {
   void openExternal(url).catch(() => { nexus.error = { code: 'modPageUnavailable' }; });

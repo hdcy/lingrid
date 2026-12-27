@@ -11,7 +11,7 @@ import { useNexusStore } from '../src/features/nexus/store.ts';
 import { modsApi } from '../src/features/mods/api.ts';
 import { smapiApi } from '../src/features/smapi/api.ts';
 import { useModsStore } from '../src/features/mods/store.ts';
-import { decodeMod, decodeMods, decodeReport, decodeUpdates } from '../src/features/mods/types.ts';
+import { decodeMod, decodeMods, decodeReport, decodeUpdates, dependencySearchTerm } from '../src/features/mods/types.ts';
 
 const mod = overrides => ({
   folder: 'Alpha',
@@ -419,6 +419,84 @@ test('Nexus shows only the active job and never confirms an unverified key', asy
   assert.equal(nexus.error.code, 'unexpected');
   assert.equal(nexus.notice, null);
   assert.equal(nexus.busy, false);
+});
+
+test('dependency lookup sends only the selected ID and rejects unsafe destinations', async t => {
+  globalThis.window = { crypto: globalThis.crypto };
+  globalThis.isTauri = true;
+  t.after(() => {
+    clearMocks();
+    delete globalThis.window;
+    delete globalThis.isTauri;
+  });
+  const page = 'https://www.nexusmods.com/stardewvalley/mods/1915';
+  const id = 'Pathoschild.ContentPatcher';
+  let reply = page + '?key=secret';
+  mockIPC((command, args) => {
+    assert.equal(command, 'mod_dependency_page');
+    assert.deepEqual(args, { id });
+    return reply;
+  });
+  assert.equal(await modsApi.dependencyPage(id), page);
+  for (reply of [null, 'file:///tmp/run', page + '/files/5', 'https://example.org/mods/1']) {
+    assert.equal(await modsApi.dependencyPage(id), null);
+  }
+  assert.equal(dependencySearchTerm(id), 'Content Patcher');
+  assert.equal(dependencySearchTerm('Author.New_Mod-Name'), 'New Mod Name');
+  assert.equal(dependencySearchTerm('SimpleMod'), 'Simple Mod');
+  assert.equal(dependencySearchTerm('/local/path'), '');
+});
+
+test('missing dependencies are resolved on demand, shared across copies, and reset on a new scan', async t => {
+  const mods = useModsStore();
+  const id = 'A.Framework';
+  modsApi.list = async () => [mod({ missingDependencies: [id, 'A.Unknown'] }),
+    mod({ path: '/game/Mods/Other', missingDependencies: ['a.framework'] })];
+  const pending = Promise.withResolvers();
+  const lookup = t.mock.method(modsApi, 'dependencyPage', () => pending.promise);
+  await mods.refresh('/game');
+  assert.equal(await mods.findDependency('A.Installed'), undefined);
+  assert.equal(lookup.mock.callCount(), 0);
+  const opening = mods.findDependency(id);
+  assert.equal(mods.resolvingDependency, 'a.framework');
+  assert.equal(await mods.findDependency(id), undefined);
+  const page = 'https://www.nexusmods.com/stardewvalley/mods/1';
+  pending.resolve(page);
+  assert.equal(await opening, page);
+  assert.equal(await mods.findDependency('a.framework'), page);
+  assert.equal(lookup.mock.callCount(), 1);
+  lookup.mock.mockImplementation(async () => null);
+  assert.equal(await mods.findDependency('A.Unknown'), null);
+  assert.equal(await mods.findDependency('A.Unknown'), null);
+  assert.equal(lookup.mock.callCount(), 2);
+  await mods.refresh('/game', true);
+  assert.equal(mods.dependencyPages.size, 0);
+  lookup.mock.mockImplementation(async () => { throw { code: 'modUpdatesUnavailable' }; });
+  assert.equal(await mods.findDependency(id), null);
+  assert.equal(mods.dependencyPages.size, 0);
+  const delayed = Promise.withResolvers();
+  lookup.mock.mockImplementation(() => delayed.promise);
+  const stale = mods.findDependency(id);
+  await mods.refresh('/other');
+  delayed.resolve(page);
+  assert.equal(await stale, undefined);
+  assert.equal(mods.resolvingDependency, null);
+  assert.equal(mods.dependencyPages.size, 0);
+});
+
+test('disabled dependencies keep distinct copies and enable only the selected eligible folder', async () => {
+  const mods = useModsStore();
+  const paths = ['/game/Mods/.Pack/Alpha', '/game/Mods/Group/.Alpha', '/game/Mods/.Alpha'];
+  modsApi.list = async () => [
+    mod({ uniqueId: 'A.Consumer', disabledDependencies: ['a.alpha'] }),
+    ...paths.map((path, i) => mod({ path, enabled: false, disabledByParent: i === 0 })),
+  ];
+  await mods.refresh('/game');
+  const copies = mods.disabledById.get('a.alpha');
+  assert.deepEqual(copies.map(row => row.path), paths);
+  await mods.setEnabled('/game', copies[0], true);
+  await mods.setEnabled('/game', copies[1], true);
+  assert.deepEqual(calls, ['enabled:/game/Mods/Group/.Alpha:true']);
 });
 
 test('a successful Nexus install invalidates the cached dependency scan', async () => {

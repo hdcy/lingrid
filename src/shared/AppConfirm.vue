@@ -16,14 +16,16 @@ onDeactivated(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" :aria-labelledby="id" :aria-describedby="id + '-hint'" @cancel.prevent="emit('cancel')">
-    <h2 :id="id">{{ title }}</h2>
-    <p :id="id + '-hint'" class="muted">{{ description }}</p>
-    <slot />
-    <div class="actions">
-      <button type="button" autofocus @click="emit('cancel')">{{ cancelLabel }}</button>
-      <button type="button" class="danger" @click="emit('confirm')">{{ confirmLabel }}</button>
-    </div>
+  <dialog ref="dialog" data-scroll :aria-labelledby="id" :aria-describedby="id + '-hint'" @cancel.prevent="emit('cancel')">
+    <div class="scroll-track"><div class="scroll-layer">
+      <h2 :id="id">{{ title }}</h2>
+      <p :id="id + '-hint'" class="muted">{{ description }}</p>
+      <slot />
+      <div class="actions">
+        <button type="button" autofocus @click="emit('cancel')">{{ cancelLabel }}</button>
+        <button type="button" class="danger" @click="emit('confirm')">{{ confirmLabel }}</button>
+      </div>
+    </div></div>
   </dialog>
 </template>
 

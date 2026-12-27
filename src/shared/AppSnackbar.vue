@@ -58,7 +58,7 @@ onBeforeUnmount(pause);
 }
 .snackbar .icon-button { color: inherit; --focus: currentColor; }
 .snackbar-enter-active, .snackbar-leave-active {
-  transition: transform var(--duration-medium) var(--ease-standard), opacity var(--duration-fast);
+  transition: transform var(--duration-medium) var(--ease-standard), opacity var(--duration-medium) var(--ease-standard);
 }
 .snackbar-enter-from, .snackbar-leave-to { opacity: 0; transform: translateY(12px); }
 </style>

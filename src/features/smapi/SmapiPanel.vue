@@ -146,7 +146,7 @@ function run(action: 'install' | 'confirm' | 'check' | 'ask') {
       <template v-else>
         <p class="muted small">{{ logMeta }}</p>
         <p v-if="smapi.log.truncated" class="muted small">{{ t('smapi.log.truncated') }}</p>
-        <pre class="log-body" dir="ltr" tabindex="0">{{ smapi.log.content }}</pre>
+        <pre class="log-body" data-scroll dir="ltr" tabindex="0"><span class="scroll-track"><span class="scroll-layer">{{ smapi.log.content }}</span></span></pre>
       </template>
     </div>
   </section>

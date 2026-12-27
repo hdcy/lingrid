@@ -41,7 +41,7 @@
 }
 
 /* A swatch and the selected primary always use the same colour in each mode. */
-:root {
+:root, .theme-snapshot, .theme-reveal {
   color-scheme: light;
   --forest: #315d43;
   --ocean: #1f5d7a;
@@ -72,7 +72,7 @@
   --focus: var(--accent);
 }
 
-:root[data-theme='dark'] {
+[data-theme='dark'] {
   color-scheme: dark;
   --forest: #8dd39c;
   --ocean: #82c9fa;
@@ -94,14 +94,14 @@
 }
 
 /* Tonal surfaces and selected containers, with forest as the fallback. */
-:root {
+:root, .theme-snapshot, .theme-reveal {
   --bg-app: #f4f8ef;
   --accent-hover: #254b35;
   --accent-text: #173d29;
   --accent-soft: #c1e6bd;
   --accent-tint: #e5efdf;
 }
-:root[data-accent='ocean'] {
+[data-accent='ocean'] {
   --accent: var(--ocean);
   --bg-app: #f0f6fb;
   --accent-hover: #17495f;
@@ -109,7 +109,7 @@
   --accent-soft: #bfe6fd;
   --accent-tint: #dfedf6;
 }
-:root[data-accent='violet'] {
+[data-accent='violet'] {
   --accent: var(--violet);
   --bg-app: #f7f4fc;
   --accent-hover: #48327a;
@@ -117,7 +117,7 @@
   --accent-soft: #deceff;
   --accent-tint: #ede6fa;
 }
-:root[data-accent='amber'] {
+[data-accent='amber'] {
   --accent: var(--amber);
   --bg-app: #fcf6eb;
   --accent-hover: #7d4f12;
@@ -125,7 +125,7 @@
   --accent-soft: #ffe2a3;
   --accent-tint: #fcf0db;
 }
-:root[data-theme='dark'] {
+[data-theme='dark'] {
   --bg-app: #101813;
   --bg-panel: #1b251f;
   --accent-hover: #a8e4b3;
@@ -133,7 +133,7 @@
   --accent-soft: #244d33;
   --accent-tint: #27372e;
 }
-:root[data-theme='dark'][data-accent='ocean'] {
+[data-theme='dark'][data-accent='ocean'] {
   --bg-app: #0e171e;
   --bg-panel: #19252e;
   --accent-hover: #a6d9fc;
@@ -141,7 +141,7 @@
   --accent-soft: #174763;
   --accent-tint: #223643;
 }
-:root[data-theme='dark'][data-accent='violet'] {
+[data-theme='dark'][data-accent='violet'] {
   --bg-app: #17131e;
   --bg-panel: #241f2e;
   --accent-hover: #d2b6fc;
@@ -149,7 +149,7 @@
   --accent-soft: #48336a;
   --accent-tint: #342b44;
 }
-:root[data-theme='dark'][data-accent='amber'] {
+[data-theme='dark'][data-accent='amber'] {
   --bg-app: #1b160e;
   --bg-panel: #292219;
   --accent-hover: #ffd07b;
@@ -159,7 +159,7 @@
 }
 
 /* Shared surfaces, typography and interaction states. */
-:root {
+:root, .theme-snapshot, .theme-reveal {
   font: var(--type-body);
   color: var(--text);
   background: var(--bg-app);
@@ -169,7 +169,41 @@
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; }
+.theme-snapshot {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+#app.theme-reveal {
+  position: fixed;
+  z-index: 3;
+  left: calc(var(--reveal-x) - var(--reach));
+  top: calc(var(--reveal-y) - var(--reach));
+  width: calc(2 * var(--reach));
+  height: calc(2 * var(--reach));
+  mask-image: radial-gradient(circle closest-side, black calc(100% - 1px), transparent 100%);
+  will-change: transform;
+}
+.theme-reveal > .desktop-shell {
+  position: absolute;
+  left: calc(var(--reach) - var(--reveal-x));
+  top: calc(var(--reach) - var(--reveal-y));
+  width: 100vw;
+  transform-origin: var(--reveal-x) var(--reveal-y);
+  will-change: transform;
+}
+.theme-snapshot *, .theme-snapshot *::before, .theme-snapshot *::after {
+  animation: none !important;
+  transition: none !important;
+}
 html, body, #app { height: 100%; }
+/* Clip only during motion so focus outlines can extend into the padding at rest. */
+.scroll-track, .scroll-layer { display: flow-root; }
+.gliding > .scroll-track { overflow: clip; overflow-clip-margin: 6px; }
+/* Don't let scroll anchoring counteract the visual offset as cards are laid out. */
+[data-scroll].gliding { overflow-anchor: none; }
+.gliding > .scroll-track > .scroll-layer { will-change: transform; }
 body { margin: 0; min-width: 320px; overflow: hidden; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 h1 { font: var(--type-headline); margin: 0; letter-spacing: -.5px; }
@@ -345,7 +379,7 @@ input[role="switch"]:disabled { opacity: .55; cursor: default; }
 .highlight .button-link:hover { background: var(--accent-hover); }
 .highlight .game-path { margin-block: var(--space-2) 0; }
 .game-cover { --tile: var(--bg-panel); width: 88px; height: 88px; background: var(--tile); color: var(--accent); border-radius: 50% 50% 50% var(--shape-medium); display: grid; place-items: center; flex-shrink: 0; }
-.game-cover svg { width: 64px; height: 64px; }
+.game-cover .motif { width: 64px; height: 64px; }
 .overview-game-info { flex: 1; min-width: 0; }
 .overview-game-info h2 { font: var(--type-title-large); margin: 0; }
 .overview-game-info .eyebrow { margin-top: 0; }

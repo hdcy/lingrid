@@ -33,6 +33,14 @@ pub async fn check_mod_updates(
         .map_err(|e| AppError::with_detail("modUpdatesUnavailable", e))?
 }
 
+/// Resolve a single missing dependency only when the user requests its page.
+#[tauri::command]
+pub async fn mod_dependency_page(id: String) -> Result<Option<String>, AppError> {
+    tauri::async_runtime::spawn_blocking(move || updates::dependency_page(&id))
+        .await
+        .map_err(|e| AppError::with_detail("modPageUnavailable", e))?
+}
+
 /// Turn a mod on or off. SMAPI skips folders whose name starts with a dot.
 #[tauri::command]
 pub async fn set_mod_enabled(

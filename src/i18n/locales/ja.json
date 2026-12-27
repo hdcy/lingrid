@@ -220,6 +220,8 @@
       "installedNotice": "Mod をインストールしました",
       "noGame": "先にゲームフォルダーのページでフォルダーを選択してください。",
       "missingDependency": "前提 Mod なし: {ids}",
+      "getDependency": "配布ページへ",
+      "searchDependency": "前提 Mod を検索",
       "disabledDependency": "前提 Mod が無効: {ids}",
       "parentDisabled": "親フォルダーが無効なため、この Mod だけを有効にすることはできません。",
       "duplicateId": "有効な複数の Mod が ID {id} を使用中です"

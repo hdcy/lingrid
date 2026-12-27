@@ -220,6 +220,8 @@
       "installedNotice": "已安装 Mod",
       "noGame": "请先在游戏目录页面选择游戏目录。",
       "missingDependency": "缺少前置：{ids}",
+      "getDependency": "前往下载",
+      "searchDependency": "搜索前置",
       "disabledDependency": "前置已停用：{ids}",
       "parentDisabled": "父目录已停用，无法单独启用此 Mod。",
       "duplicateId": "多个已启用的 Mod 使用 ID {id}"

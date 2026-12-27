@@ -43,6 +43,10 @@ struct Reply {
 
 #[derive(Deserialize)]
 struct Metadata {
+    #[serde(default)]
+    id: Vec<String>,
+    #[serde(rename = "nexusID")]
+    nexus_id: Option<u64>,
     main: Option<Release>,
 }
 
@@ -120,6 +124,40 @@ fn classify(local: &Version, reply: Reply, known_api: bool) -> UpdateResult {
     }
 }
 
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-_. ".contains(c))
+}
+
+// A missing dependency has neither an installed version nor its own update keys.
+// Never substitute the parent mod's keys or the first result of a name search.
+pub fn dependency_page(id: &str) -> Result<Option<String>, AppError> {
+    if !valid_id(id) {
+        return Ok(None);
+    }
+    let replies = fetch(&[serde_json::json!({ "id": id })], None)?;
+    Ok(dependency_url(id, &replies))
+}
+
+fn dependency_url(id: &str, replies: &[Reply]) -> Option<String> {
+    let [reply] = replies else { return None };
+    let key = id.to_lowercase();
+    let metadata = reply.metadata.as_ref()?;
+    // The outer ID echoes the request. Only a known manifest ID confirms a match.
+    if reply.id.to_lowercase() != key || !metadata.id.iter().any(|s| s.to_lowercase() == key) {
+        return None;
+    }
+    if let Some(nexus) = metadata.nexus_id.filter(|&n| n > 0) {
+        return Some(format!(
+            "https://www.nexusmods.com/stardewvalley/mods/{nexus}"
+        ));
+    }
+    metadata.main.as_ref()?.url.clone()
+}
+
 pub fn check(mods: Vec<Query>, api_version: Option<&str>) -> Result<Vec<UpdateResult>, AppError> {
     resolve(mods, api_version, fetch)
 }
@@ -136,13 +174,7 @@ fn resolve(
     let mut queries = Vec::new();
     let mut positions = Vec::new();
     for (index, mut query) in mods.into_iter().enumerate() {
-        if query.id.is_empty()
-            || query.id.len() > 256
-            || !query
-                .id
-                .chars()
-                .all(|c| c.is_alphanumeric() || "-_. ".contains(c))
-        {
+        if !valid_id(&query.id) {
             continue;
         }
         let Some(local) = version(&query.installed_version) else {
@@ -173,7 +205,7 @@ fn resolve(
     Ok(results)
 }
 
-fn fetch(mods: &[Query], api: Option<&str>) -> Result<Vec<Reply>, AppError> {
+fn fetch<T: Serialize>(mods: &[T], api: Option<&str>) -> Result<Vec<Reply>, AppError> {
     let mut body = serde_json::json!({"mods": mods, "includeExtendedMetadata": true});
     if let Some(version) = api {
         body["apiVersion"] = version.into();
@@ -202,6 +234,33 @@ mod tests {
             installed_version: local.to_owned(),
             update_keys: Vec::new(),
         }
+    }
+
+    #[test]
+    fn dependency_pages_require_a_known_matching_id() {
+        let id = "Example.Framework";
+        let mut replies: Vec<Reply> = serde_json::from_value(json!([{
+            "id": "example.framework",
+            "metadata": {
+                "id": ["Old.Framework", "Example.Framework"],
+                "nexusID": 123,
+                "main": {"version": "1.0", "url": "https://github.com/example/mod/releases"}
+            }
+        }]))
+        .unwrap();
+        assert_eq!(
+            dependency_url(id, &replies).as_deref(),
+            Some("https://www.nexusmods.com/stardewvalley/mods/123")
+        );
+        replies[0].metadata.as_mut().unwrap().nexus_id = None;
+        assert_eq!(
+            dependency_url(id, &replies).as_deref(),
+            Some("https://github.com/example/mod/releases")
+        );
+        replies[0].metadata.as_mut().unwrap().id.truncate(1);
+        assert_eq!(dependency_url(id, &replies), None);
+        assert_eq!(dependency_url(id, &[]), None);
+        assert_eq!(dependency_page("/local/path").unwrap(), None);
     }
 
     #[test]

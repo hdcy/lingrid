@@ -81,12 +81,25 @@ fn nvidia_acceleration_requires_a_supported_wayland_backend() {
 fn apply_linux_graphics_fallbacks() {
     use std::env;
 
+    let is_appimage = env::var_os("APPIMAGE").is_some();
+    // linuxdeploy pins Adwaita even when KDE's GTK module paints Breeze title
+    // buttons. Drop only the hook's default before GTK initializes.
+    if is_appimage
+        && env::var_os("APPIMAGE_GTK_THEME").is_none()
+        && matches!(
+            env::var("GTK_THEME").as_deref(),
+            Ok("Adwaita:dark" | "Adwaita:light")
+        )
+    {
+        env::remove_var("GTK_THEME");
+    }
+
     if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
         return;
     }
     // linuxdeploy's GTK hook forces X11 even in a native Wayland session.
     #[cfg(wayland_frames)]
-    if env::var_os("APPIMAGE").is_some()
+    if is_appimage
         && env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
         && env::var("GDK_BACKEND").as_deref() == Ok("x11")
     {
@@ -173,6 +186,7 @@ pub fn run() {
             smapi::commands::uninstall_smapi,
             mods::commands::list_mods,
             mods::commands::check_mod_updates,
+            mods::commands::mod_dependency_page,
             mods::commands::set_mod_enabled,
             mods::commands::remove_mod,
             mods::commands::pick_mod_archive,

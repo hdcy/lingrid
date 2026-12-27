@@ -57,8 +57,15 @@ export function decodeMods(value: unknown): InstalledMod[] {
   return value.map(decodeMod);
 }
 
+/** Derive a Nexus name search from Author.ModName, never a path or a custom URL. */
+export function dependencySearchTerm(id: string): string {
+  if (!/^[\p{L}\p{N}_. -]{1,256}$/u.test(id)) return '';
+  return id.slice(id.indexOf('.') + 1).replace(/[._-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim();
+}
+
 // Restrict links supplied by the update service to public mod pages.
-function releasePage(url: unknown): string | null {
+export function releasePage(url: unknown): string | null {
   if (typeof url !== 'string') return null;
   try {
     const page = new URL(url);

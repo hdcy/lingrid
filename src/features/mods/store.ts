@@ -69,6 +69,19 @@ export const useModsStore = defineStore('mods', () => {
 
   const enabled = computed(() => mods.value.filter(mod => mod.enabled));
   const disabled = computed(() => mods.value.filter(mod => !mod.enabled));
+  const disabledById = computed(() => {
+    const index = new Map<string, ModRow[]>();
+    for (const row of disabled.value) {
+      if (!row.uniqueId || row.manifestMissing) continue;
+      const key = row.uniqueId.toLowerCase();
+      const copies = index.get(key);
+      if (copies) copies.push(row);
+      else index.set(key, [row]);
+    }
+    return index;
+  });
+  const resolvingDependency = ref<string | null>(null);
+  const dependencyPages = ref(new Map<string, string | null>());
   const updatable = computed(() => mods.value.filter(mod => mod.update?.status === 'available'));
   const updateSummary = computed(() => {
     const counts = { available: 0, noUpdate: 0, unknown: 0, failed: 0 };
@@ -106,6 +119,8 @@ export const useModsStore = defineStore('mods', () => {
   }
 
   function reset() {
+    resolvingDependency.value = null;
+    dependencyPages.value = new Map();
     installing.value = false;
     installedFolders.value = [];
     checking.value = false;
@@ -136,6 +151,22 @@ export const useModsStore = defineStore('mods', () => {
     } finally {
       if (ticket === request) busy.value = false;
     }
+  }
+
+  // Only an explicit click looks up a missing ID. A null result offers search,
+  // while an obsolete or duplicate click must never launch a browser.
+  async function findDependency(id: string) {
+    if (busy.value || resolvingDependency.value || !mods.value.some(row => row.missingDependencies.includes(id))) return;
+    const key = id.toLowerCase();
+    if (dependencyPages.value.has(key)) return dependencyPages.value.get(key);
+    const ticket = request;
+    resolvingDependency.value = key;
+    const page = await modsApi.dependencyPage(id).catch(() => undefined);
+    if (ticket !== request) return;
+    resolvingDependency.value = null;
+    // Cache confirmed misses until the next scan, but allow retry after network errors.
+    if (page !== undefined) dependencyPages.value.set(key, page);
+    return page ?? null;
   }
 
   // Only the first selected game in this session triggers a background check.
@@ -251,6 +282,7 @@ export const useModsStore = defineStore('mods', () => {
 
   return {
     mods, busy, error, notice, installing, installedFolders, confirmingRemove, enabled, disabled,
+    disabledById, resolvingDependency, dependencyPages, findDependency,
     selectGame, checkUpdates, autoCheck, checking, updateError, updateSummary, updatable,
     refresh, changed, setEnabled, askRemove, cancelRemove, remove, install,
   };

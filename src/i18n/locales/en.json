@@ -220,6 +220,8 @@
       "installedNotice": "Mod installed",
       "noGame": "Select a game directory on the Game directory page first.",
       "missingDependency": "Missing dependency: {ids}",
+      "getDependency": "Get mod",
+      "searchDependency": "Search for mod",
       "disabledDependency": "Dependency disabled: {ids}",
       "parentDisabled": "The parent folder is disabled. This mod cannot be enabled separately.",
       "duplicateId": "Multiple enabled mods use ID {id}"
