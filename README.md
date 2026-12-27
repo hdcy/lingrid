@@ -2,14 +2,14 @@
 
 Lingrid 是面向 Windows 和 Linux 的《星露谷物语》Mod 管理器，使用 Tauri 2、Vue 3、TypeScript 和 Rust 构建。支持简体中文、英语和日语，可切换亮色、暗色或跟随系统，并提供四组主题色。
 
-0.3.0 采用 Material Design 3 风格的桌面界面。切换页面会记住滚动位置和表单内容。启停 Mod 后，列表就地更新依赖提示。系统开启减少动态效果时，界面会停用过渡动画。
+0.4.0 改进了 Linux 高刷新率屏幕上的列表滚动和 Material Design 3 动画。切换页面会记住滚动位置和表单内容。启停 Mod 后，列表就地更新依赖提示。系统开启减少动态效果时，界面会停用过渡动画。
 
 ## 快速上手
 
 1. 在「游戏目录」中选择自动发现的游戏，或手动选择游戏根目录。装有多份游戏时，先确认当前路径。
 2. 在同一页的 SMAPI 面板检查安装状态，按需安装、更新或卸载。面板会显示操作进度，也可以查看 SMAPI 游戏日志。
 3. 在「Mod 管理」中点击「从文件安装」选择 ZIP，或在「浏览 Nexus」中按名称或 Mod ID 搜索。搜索无需登录，通过 Nexus 下载需要在「设置」中填写自己的 API Key。
-4. 检查 Mod 卡片上的前置提示，按需启用或停用。切换游戏目录会取消尚未确认的删除操作，并只显示当前目录的扫描结果。
+4. 缺少前置 Mod 时，点击提示旁的「前往下载」打开发布页。无法匹配时，管理器会转到 Nexus 搜索。若前置已安装但停用，可直接点击「启用」。切换游戏目录会取消尚未确认的删除操作，并只显示当前目录的扫描结果。
 5. 在「Mod 管理」中点击「检查更新」，可筛选有新版的 Mod 并打开发布页。默认每次启动后自动检查首个选中的游戏目录，可在「设置 → Mod 更新」中关闭。检查只向 smapi.io 发送 Mod ID、版本、公开更新标识和已知的 SMAPI 版本，不会自动下载或安装。
 
 ## 管理与恢复
@@ -46,7 +46,7 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 若系统无法通过 FUSE 挂载 AppImage，可在产物目录中使用自带的解压运行模式。文件名按实际版本替换。
 
 ```sh
-./lingrid_0.3.0_amd64.AppImage --appimage-extract-and-run
+./lingrid_0.4.0_amd64.AppImage --appimage-extract-and-run
 ```
 
 ### Linux 刷新率与 NVIDIA 兼容模式
@@ -56,7 +56,7 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 检测到 NVIDIA 驱动时，只有原生 Wayland 且 WebKitGTK 版本至少为 2.54.6 才默认保留 DMA-BUF 加速。X11、Xwayland 和旧版 WebKitGTK 继续使用防灰屏处理。应用会保留手动设置的 `WEBKIT_DISABLE_DMABUF_RENDERER`。如遇灰屏，可用兼容模式启动：
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./lingrid_0.3.0_amd64.AppImage
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./lingrid_0.4.0_amd64.AppImage
 ```
 
 若问题仍然存在，可同时设置 `WEBKIT_DISABLE_COMPOSITING_MODE=1`。
@@ -74,7 +74,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --locked
 
 ## 验证范围
 
-- [Windows 和 Ubuntu 自动检查](https://github.com/hdcy/lingrid/actions/runs/51888679542)已在提交 `8a0a07f` 上通过，覆盖前端构建和测试、Rust 测试、格式检查、Clippy 与编译。
+- [Windows 和 Ubuntu 自动检查](https://github.com/hdcy/lingrid/actions/runs/52050274789)已在提交 `31ae7a7` 上通过，覆盖前端构建和测试、Rust 测试、格式检查、Clippy 与编译。
 - Linux x86-64 AppImage 已在隔离桌面中通过解压模式启动。使用临时游戏目录验证了分组内同名副本删除、启停、前置提示、多 Mod ZIP 安装，以及冷启动和运行中接收 `nxm://` 链接。
 - Linux 本机游戏发现、真实 SMAPI 发行包在游戏副本上的安装与卸载、Nexus 匿名搜索均有实测记录。Windows 真机游戏目录与 SMAPI 安装、浏览器唤起应用及真实 Nexus 账号下载全流程仍待验证。尚未支持 macOS。
 
