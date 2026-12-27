@@ -182,7 +182,9 @@
   top: calc(var(--reveal-y) - var(--reach));
   width: calc(2 * var(--reach));
   height: calc(2 * var(--reach));
-  mask-image: radial-gradient(circle closest-side, black calc(100% - 1px), transparent 100%);
+  /* Keep the outer pixel fully transparent. WebKitGTK can stretch the mask's
+     edge pixels across the window as the circle scales. */
+  mask-image: radial-gradient(circle closest-side, black calc(100% - 2px), transparent calc(100% - 1px));
   will-change: transform;
 }
 .theme-reveal > .desktop-shell {

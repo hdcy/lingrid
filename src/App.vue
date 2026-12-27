@@ -230,8 +230,8 @@ watch(() => route.path, async (path, from) => {
 .desktop-shell { display: grid; grid-template-columns: 216px minmax(0, 1fr); height: 100vh; height: 100dvh; overflow: hidden; }
 .sidebar { min-height: 0; display: flex; flex-direction: column; background: var(--bg-sidebar); padding: var(--space-6) var(--space-3) var(--space-4); }
 .brand { display: flex; align-items: center; gap: var(--space-3); padding-inline: var(--space-3); margin-bottom: var(--space-8); }
-.brand-mark { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; color: var(--accent-contrast); background: var(--accent); border-radius: var(--shape-large); }
-.brand-mark svg { width: 24px; height: 24px; transition: transform var(--duration-medium) var(--ease-spatial); }
+.brand-mark { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; color: var(--accent-contrast); background: var(--accent); border-radius: 31.5%; }
+.brand-mark svg { width: 88%; height: 88%; stroke-width: 1.83; transition: transform var(--duration-medium) var(--ease-spatial); }
 .brand:hover .brand-mark svg, .brand-mark.scanning svg { transform: rotate(-18deg) scale(1.16); }
 .brand-copy { display: flex; flex-direction: column; }
 .brand-copy strong { font: var(--type-title-large); letter-spacing: -.5px; }

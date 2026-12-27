@@ -2,7 +2,9 @@
 
 Lingrid 是面向 Windows 和 Linux 的《星露谷物语》Mod 管理器，使用 Tauri 2、Vue 3、TypeScript 和 Rust 构建。支持简体中文、英语和日语，可切换亮色、暗色或跟随系统，并提供四组主题色。
 
-0.4.0 改进了 Linux 高刷新率屏幕上的列表滚动和 Material Design 3 动画。切换页面会记住滚动位置和表单内容。启停 Mod 后，列表就地更新依赖提示。系统开启减少动态效果时，界面会停用过渡动画。
+0.4.1 统一了任务栏和应用侧栏的叶片图标，修复了 Linux 下切换明暗模式时圆形扩散边缘出现十字线的问题。
+
+切换页面会记住滚动位置和表单内容。启停 Mod 后，列表就地更新依赖提示。系统开启减少动态效果时，界面会停用过渡动画。
 
 ## 快速上手
 
@@ -46,7 +48,7 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 若系统无法通过 FUSE 挂载 AppImage，可在产物目录中使用自带的解压运行模式。文件名按实际版本替换。
 
 ```sh
-./lingrid_0.4.0_amd64.AppImage --appimage-extract-and-run
+./lingrid_0.4.1_amd64.AppImage --appimage-extract-and-run
 ```
 
 ### Linux 刷新率与 NVIDIA 兼容模式
@@ -56,7 +58,7 @@ NO_STRIP=1 npm run tauri build -- --bundles appimage
 检测到 NVIDIA 驱动时，只有原生 Wayland 且 WebKitGTK 版本至少为 2.54.6 才默认保留 DMA-BUF 加速。X11、Xwayland 和旧版 WebKitGTK 继续使用防灰屏处理。应用会保留手动设置的 `WEBKIT_DISABLE_DMABUF_RENDERER`。如遇灰屏，可用兼容模式启动：
 
 ```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./lingrid_0.4.0_amd64.AppImage
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./lingrid_0.4.1_amd64.AppImage
 ```
 
 若问题仍然存在，可同时设置 `WEBKIT_DISABLE_COMPOSITING_MODE=1`。
@@ -74,7 +76,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --locked
 
 ## 验证范围
 
-- [Windows 和 Ubuntu 自动检查](https://github.com/hdcy/lingrid/actions/runs/52050274789)已在提交 `31ae7a7` 上通过，覆盖前端构建和测试、Rust 测试、格式检查、Clippy 与编译。
+- [Windows 和 Ubuntu 自动检查](https://github.com/hdcy/lingrid/actions/workflows/check.yml)覆盖前端构建和测试、Rust 测试、格式检查、Clippy 与编译。
 - Linux x86-64 AppImage 已在隔离桌面中通过解压模式启动。使用临时游戏目录验证了分组内同名副本删除、启停、前置提示、多 Mod ZIP 安装，以及冷启动和运行中接收 `nxm://` 链接。
 - Linux 本机游戏发现、真实 SMAPI 发行包在游戏副本上的安装与卸载、Nexus 匿名搜索均有实测记录。Windows 真机游戏目录与 SMAPI 安装、浏览器唤起应用及真实 Nexus 账号下载全流程仍待验证。尚未支持 macOS。
 
